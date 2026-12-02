@@ -92,6 +92,18 @@ export function parseForensicTextTranscript(
 
   for (const entry of meaningfulLines) {
     const exitCode = extractExitCode(entry.line);
+    // A prose line that names a command and its exit code ("Ran `bun test` again
+    // (exit code 1).") is that command's own run, with that outcome.
+    const sameLine = exitCode === null || extractObservedCommand(entry.line) ? null : extractInferredCommand(entry.line);
+    if (exitCode !== null && sameLine) {
+      repeated = null;
+      seenCommands.add(sameLine);
+      const event = inferredCommandEvent(sameLine, entry.lineNumber);
+      event.exitCode = exitCode;
+      commandEvents.push({ event, lineNumber: entry.lineNumber });
+      events.push(event);
+      continue;
+    }
     if (exitCode !== null) {
       // An exit code belongs to the most recent command, and only if that command
       // has none yet; never to an earlier command past a newer prompt.

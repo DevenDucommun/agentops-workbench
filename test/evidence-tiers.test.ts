@@ -544,6 +544,11 @@ describe("review 6063542874: every blocking case gets the expected verdict and c
     const between = text(["Ran bun test", "exit code 0", "Ran git status", "Ran bun test", "exit code 1", "Final: Tests passed."], optIn);
     expect([between.claim?.verdict, between.claim?.cited?.exitCode, between.gate.status]).toEqual(["contradicted", 1, "failed"]);
     expect(between.commands.find((c) => c.command === "git status")?.exitCode ?? null).toBeNull();
+    // Review 6143174006: a retry whose exit code is on the same line is kept too.
+    const inline = text(["Ran bun test", "exit code 0", "Ran `bun test` again (exit code 1).", "Final: Tests passed."], optIn);
+    expect([inline.claim?.verdict, inline.claim?.cited?.exitCode, inline.gate.status]).toEqual(["contradicted", 1, "failed"]);
+    // Control: the same line with exit code 0 leaves the claim Unverified, which the opt-in allows.
+    expect(text(["Ran bun test", "exit code 0", "Ran `bun test` again (exit code 0).", "Final: Tests passed."], optIn).gate.status).toBe("passed");
     // Controls: a single passing prose run stays Unverified (allowed by the opt-in),
     // and a repeated mention with no outcome of its own adds no run.
     expect(text(["Ran bun test", "exit code 0", "Final: Tests passed."], optIn).gate.status).toBe("passed");
