@@ -21,6 +21,8 @@ describe("plugin packaging", () => {
 
   test("plugin manifest names the plugin and hooks.json registers one command per recorded event", () => {
     expect(readJson("plugin/.claude-plugin/plugin.json")).toMatchObject({ name: "agentops-recorder", license: "MIT" });
+    // Release checklist: the plugin's version matches the CLI's.
+    expect(readJson("plugin/.claude-plugin/plugin.json").version).toBe(readJson("package.json").version);
     const { hooks } = readJson("plugin/hooks/hooks.json");
     expect(Object.keys(hooks)).toEqual(EVENTS);
     for (const event of EVENTS) {

@@ -11,9 +11,11 @@ the marketplace on `main`.
 ### Added
 
 - Claims ledger (T2.1): each test, lint, typecheck or build claim in the
-  final response is `supported`, `unsupported` or `contradicted` by the latest
-  matching run before it, and cites that run. A claim whose latest run failed
-  raises `contradicted-claim`. An unfinished run is never evidence.
+  final response gets a verdict from the latest matching run before it, and
+  cites that run: `supported`, `unsupported` (no run), `contradicted` (the run
+  failed, raising `contradicted-claim`), `stale` (a file changed after the
+  passing run, so it needs a rerun) or `unverified` (only inferred evidence;
+  see evidence tiers below). An unfinished run is never evidence.
 - The ledger is shown in the session report, the PR comment and the dashboard
   (T2.5).
 - Stall rules (T2.3): the same command re-run after a failure with no change in
