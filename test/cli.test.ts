@@ -381,7 +381,9 @@ test("imports forensic plain-text transcripts without explicit adapter selection
   expect(ingest.exitCode).toBe(0);
   expect(ingest.stdout).toContain("Adapter: forensic-text");
   expect(ingest.stdout).toContain("Evidence quality: forensic text");
-  expect(ingest.stdout).toContain("Observed commands: 2");
+  // Commands parsed from text are inferred evidence, so the receipt says so.
+  expect(ingest.stdout).toContain("Observed commands: 0");
+  expect(ingest.stdout).toContain("Inferred commands: 2");
   expect(ingest.stdout).toContain("Inferred files: 2");
   expect(ingest.stdout).toContain("Prefer agentops run or provider JSONL");
   expect(ingest.stdout).toContain("Next: agentops look forensic-terminal-transcript-7c188a0d6c8148db717ea6ad15182164");

@@ -1,4 +1,4 @@
-import { claimsFinalSuccess, countBlockedAttempts, evaluateEvidenceClaims, gateHighRiskCount, finalClaimTexts, isVerificationCommand } from "./analyzer";
+import { claimsFinalSuccess, countBlockedAttempts, evaluateEvidenceClaims, gateHighRiskCount, finalClaimTexts, generalSuccessVerification, sessionVerification } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
 import { requiredCommandChecks } from "./gate";
 import { type ClaimsLedger, commandOutcome, hasRecordedOutcome, evidenceClaimRules, getClaimsLedger, type LedgerClaim } from "./ledger";
@@ -310,7 +310,8 @@ function readDashboardSession(store: Store, sessionId: string, config: AgentOpsC
   const events = getEvents(store, sessionId);
   const risks = getRiskFlags(store, sessionId);
   const files = getFileChanges(store, sessionId);
-  const verification = commands.filter((command) => dashboardEvidenceCandidate(command) && isVerificationCommand(command, config));
+  // The gate's eligibility rule, so readiness and named requirements agree with `agentops check`.
+  const verification = sessionVerification(store, sessionId, commands, config);
   const decision = buildDashboardDecision(events, commands, risks, verification, getClaimsLedger(store, sessionId, config), config);
   return {
     session: toDashboardSessionRecord(session),
@@ -333,20 +334,22 @@ function buildEvidenceQuality(
   files: FileChangeRecord[],
   risks: RiskFlagRecord[]
 ): DashboardEvidenceQuality {
+  // Counted from the stored evidence tier, as the gate, ledger and audit receipt
+  // do (evidence trust model, rule 1); a row without a tier counts as inferred.
+  const observedCommandCount = commands.filter((command) => command.evidenceTier === "observed").length;
+  const inferredCommandCount = commands.length - observedCommandCount;
   if (sourceAdapter !== "forensic-text") {
     return {
       level: "structured",
       label: "Structured JSONL",
       sourceAdapter,
-      observedCommandCount: commands.length,
-      inferredCommandCount: 0,
+      observedCommandCount,
+      inferredCommandCount,
       inferredFileCount: 0,
       notes: ["Machine-readable artifact with structured event evidence."]
     };
   }
 
-  const observedCommandCount = commands.filter((command) => command.status === "observed").length;
-  const inferredCommandCount = commands.filter((command) => command.status === "inferred").length;
   const inferredFileCount = files.filter((file) => file.operation.startsWith("inferred")).length;
   const weak = risks.some((risk) => risk.category === "weak-forensic-transcript");
 
@@ -359,7 +362,7 @@ function buildEvidenceQuality(
     inferredFileCount,
     notes: weak
       ? ["No observable shell commands were found; verification evidence is missing."]
-      : ["Shell-prompt commands are observed; prose-derived command and file mentions are inferred."]
+      : ["Every command and file change parsed from plain text is inferred evidence, including shell-prompt lines."]
   };
 }
 
@@ -461,7 +464,7 @@ function buildDashboardDecision(
 ): DashboardDecision {
   const finalEvent = [...events].reverse().find((event) => event.type === "final_response");
   const finalTexts = finalEvent ? finalClaimTexts(finalEvent) : [];
-  const evidence = buildEvidenceRows(finalTexts, commands.filter(dashboardEvidenceCandidate), risks, verification, ledger, events);
+  const evidence = buildEvidenceRows(finalTexts, commands.filter(dashboardEvidenceCandidate), risks, verification, ledger, events, config);
   // The same counts the quality gate uses, so the dashboard and `agentops check` agree.
   const highRiskCount = gateHighRiskCount(commands, risks, config);
   const blockedAttempts = countBlockedAttempts(commands, config);
@@ -551,7 +554,8 @@ function buildEvidenceRows(
   risks: RiskFlagRecord[],
   verification: CommandRecord[],
   ledger: ClaimsLedger,
-  events: StoredEvent[]
+  events: StoredEvent[],
+  config: AgentOpsConfig
 ): DashboardEvidenceRow[] {
   const newestFirst = [...commands].reverse();
   const commandStrings = newestFirst.map((command) => command.command);
@@ -600,13 +604,16 @@ function buildEvidenceRows(
       if (source) return [...rows, { ...source, id: "final-success", label: "Final success" }];
     }
   }
+  // The general success check's own evidence boundary: an observed shell run
+  // whose outcome preceded the final response, as `agentops check` applies it.
+  const successVerification = generalSuccessVerification(ledger, verification, config);
   rows.push(
     toEvidenceRow({
       id: "final-success",
       label: "Final success",
       claimed: finalSuccessClaimed,
-      evidenceFound: verification.length > 0,
-      command: verification.at(-1) ?? null,
+      evidenceFound: successVerification.length > 0,
+      command: successVerification.at(-1) ?? null,
       risk: successRisk
     })
   );
@@ -624,13 +631,25 @@ function ledgerRow(entry: LedgerClaim, label: string, risks: RiskFlagRecord[]): 
     claimed: true,
     evidenceFound: entry.verdict !== "unsupported",
     contradicted: entry.verdict === "contradicted",
-    command: entry.cited ? { command: entry.cited.command, status: entry.cited.status, exitCode: entry.cited.exitCode } : null,
+    // The outcome as of the claim: one recorded only after the final response is unknown.
+    command: !entry.cited
+      ? null
+      : entry.cited.outcome === "unknown" && hasRecordedOutcome(entry.cited)
+        ? { command: entry.cited.command, status: "unknown", exitCode: null }
+        : { command: entry.cited.command, status: entry.cited.status, exitCode: entry.cited.exitCode },
     risk
   });
   if (entry.verdict === "stale") {
     row.status = "stale";
     row.riskMessage = entry.reason;
     row.riskCategory = "stale-verification";
+  }
+  if (entry.verdict === "unverified") {
+    // Same verdict as the gate and report: shown as inferred even when the
+    // repository's gates.allowUnverifiedClaims lets the gate pass on it.
+    row.status = "inferred-evidence";
+    row.riskMessage = entry.reason;
+    row.riskCategory = "unverified-claim";
   }
   return row;
 }

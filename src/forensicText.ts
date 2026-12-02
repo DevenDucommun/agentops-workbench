@@ -86,6 +86,9 @@ export function parseForensicTextTranscript(
   const commandEvents: ForensicCommand[] = [];
   const seenCommands = new Set<string>();
   const seenFiles = new Set<string>();
+  // A prose mention of a command already recorded is not a new run by itself;
+  // it becomes one only when its own exit code follows (a retry with its own outcome).
+  let repeated: { command: string; lineNumber: number } | null = null;
 
   for (const entry of meaningfulLines) {
     const exitCode = extractExitCode(entry.line);
@@ -93,10 +96,19 @@ export function parseForensicTextTranscript(
       // An exit code belongs to the most recent command, and only if that command
       // has none yet; never to an earlier command past a newer prompt.
       const previous = commandEvents.at(-1);
-      if (previous && entry.lineNumber - previous.lineNumber <= 8 && previous.event.exitCode === undefined) {
+      // The nearest command line owns the exit code. A repeated prose run newer than
+      // the last recorded command is that line: record it, so a failed retry is never
+      // lost or charged to an unrelated command in between.
+      if (repeated && entry.lineNumber - repeated.lineNumber <= 8 && (!previous || repeated.lineNumber > previous.lineNumber)) {
+        const event = inferredCommandEvent(repeated.command, repeated.lineNumber);
+        event.exitCode = exitCode;
+        commandEvents.push({ event, lineNumber: repeated.lineNumber });
+        events.push(event);
+      } else if (previous && entry.lineNumber - previous.lineNumber <= 8 && previous.event.exitCode === undefined) {
         previous.event.exitCode = exitCode;
         previous.event.status = previous.event.status === "inferred" ? "inferred" : "observed";
       }
+      repeated = null;
       continue;
     }
 
@@ -105,8 +117,11 @@ export function parseForensicTextTranscript(
     const command = observedCommand ?? inferredCommand;
     // Every shell prompt line is a separate execution, so observed commands are
     // never merged. A command only mentioned in prose is recorded once, and not
-    // at all when it was also observed.
-    if (command && (observedCommand || !seenCommands.has(command))) {
+    // at all when it was also observed, unless a repeat carries its own exit code.
+    if (command && !observedCommand && seenCommands.has(command)) {
+      repeated = { command, lineNumber: entry.lineNumber };
+    } else if (command) {
+      repeated = null;
       seenCommands.add(command);
       const event: RawEvent = {
         schemaVersion: "agentops.event.v1",
@@ -148,14 +163,20 @@ export function parseForensicTextTranscript(
     events.push(forensicNote("Low-confidence forensic import: no shell commands were observed in the plain-text transcript.", "missing"));
   }
 
-  const finalResponse = extractFinalResponse(meaningfulLines);
+  // Claims are read from every non-user line (evidence trust model, rule 4),
+  // built independently of the bounded response: a later turn marker, or a
+  // short unmarked last line, cannot hide a claim. The bounded response, when
+  // one is found, is the summary people see; otherwise the last non-user line.
+  const claimLines = nonUserLines(meaningfulLines);
+  const finalResponse = extractFinalResponse(meaningfulLines) ?? claimLines.at(-1) ?? null;
   if (finalResponse) {
+    const claimText = collapse(claimLines.join(" "));
     events.push({
       schemaVersion: "agentops.event.v1",
       type: "final_response",
       source: "forensic-text",
       role: "assistant",
-      content: finalResponse,
+      content: claimText.includes(finalResponse) ? claimText : collapse(`${claimText} ${finalResponse}`),
       summary: finalResponse,
       provenance: "inferred",
       confidence: commandEvents.length > 0 ? "low" : "very-low"
@@ -279,12 +300,54 @@ function extractFinalResponse(lines: Array<{ line: string; lineNumber: number }>
     return collapse(parts.join(" ")) || null;
   }
 
-  const candidates = lines
-    .filter((entry) => !extractObservedCommand(entry.line) && !extractExitCode(entry.line))
+  // Unmarked: the last few longer lines outside user turns, so a user's words
+  // are never taken as the agent's response (evidence trust model, rule 4).
+  const candidates = nonUserEntries(lines)
+    .filter((entry) => !extractExitCode(entry.line))
     .map((entry) => entry.line)
     .filter((line) => line.length > 20);
   const tail = candidates.slice(-3).join(" ");
   return tail ? collapse(tail) : null;
+}
+
+function inferredCommandEvent(command: string, lineNumber: number): RawEvent {
+  return {
+    schemaVersion: "agentops.event.v1",
+    type: "tool_call",
+    source: "forensic-text",
+    toolName: "shell",
+    command,
+    status: "inferred",
+    summary: `Inferred shell command from plain text: ${command}`,
+    provenance: "inferred",
+    confidence: "low",
+    lineNumber
+  };
+}
+
+/** A line that starts a user's turn. */
+const USER_TURN = /^(?:user|human|you|me)\s*:/i;
+
+/**
+ * Every line outside a user turn except shell prompts (commands, not
+ * statements). A line that mentions an exit code is kept: it may also carry a
+ * claim ("Tests passed with exit code 0."). A user turn runs from its marker to
+ * the next speaker turn or shell prompt.
+ */
+function nonUserLines(lines: Array<{ line: string; lineNumber: number }>): string[] {
+  return nonUserEntries(lines).map((entry) => entry.line);
+}
+
+function nonUserEntries<T extends { line: string }>(lines: T[]): T[] {
+  const parts: T[] = [];
+  let inUserTurn = false;
+  for (const entry of lines) {
+    if (USER_TURN.test(entry.line)) inUserTurn = true;
+    else if (TURN_MARKER.test(entry.line) || extractObservedCommand(entry.line)) inUserTurn = false;
+    if (inUserTurn || extractObservedCommand(entry.line)) continue;
+    parts.push(entry);
+  }
+  return parts;
 }
 
 function inferAgent(input: string): string {

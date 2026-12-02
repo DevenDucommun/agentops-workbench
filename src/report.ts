@@ -5,7 +5,7 @@ import { evaluateQualityGate, formatGateGithub } from "./gate";
 import { type ClaimsLedger, commandOutcome, getClaimsLedger, hasRecordedOutcome, type LedgerEvidence } from "./ledger";
 import { getCommands, getEvents, getFileChanges, getRiskFlags, getSession, getUsageSummary, type Store } from "./store";
 import { displayGitPath, type GitChange } from "./git";
-import type { UsageSummary } from "./types";
+import type { CommandRecord, UsageSummary } from "./types";
 
 type RepoReportData = {
   session: NonNullable<ReturnType<typeof getSession>>;
@@ -75,15 +75,14 @@ function renderMarkdownReport(store: Store, sessionId: string, config: AgentOpsC
     commands.length
       ? commands
           .map((command) => {
-            const status = command.status ?? "unknown";
             const exitCode = command.exitCode === null ? "" : `, exit ${command.exitCode}`;
-            return `- \`${command.command}\` - ${status}${exitCode}`;
+            return `- \`${command.command}\` - ${runLabel(command)}${exitCode}`;
           })
           .join("\n")
       : "- No commands recorded.",
     "## Tests And Verification Evidence",
     verification.length
-      ? verification.map((command) => `- \`${command.command}\` - ${command.status ?? "unknown"}${formatExit(command.exitCode)}`).join("\n")
+      ? verification.map((command) => `- \`${command.command}\` - ${runLabel(command)}${formatExit(command.exitCode)}`).join("\n")
       : "- No test, lint, typecheck, or verification command recorded.",
     ...(ledger.claims.length ? ["## Claims Ledger", formatLedger(ledger, events, true)] : []),
     "## Risk Flags",
@@ -95,13 +94,22 @@ function renderMarkdownReport(store: Store, sessionId: string, config: AgentOpsC
   return `${sections.join("\n\n")}\n`;
 }
 
+/**
+ * A run's status, or `inferred` when its stored evidence tier is not observed,
+ * so a status a text import recorded ("observed" for a shell-prompt line) is
+ * never read as observed evidence (#173).
+ */
+function runLabel(command: CommandRecord): string {
+  return command.evidenceTier === "observed" ? command.status ?? "unknown" : "inferred";
+}
+
 function forensicEvidenceQuality(sourceAdapter: string | null): string[] {
   if (sourceAdapter !== "forensic-text") return [];
   return [
     "## Evidence Quality",
     [
       "- Source is a plain-text forensic import, not a provider JSONL capture.",
-      "- Shell-prompt commands are labeled `observed`; narrative command/file mentions are labeled `inferred`.",
+      "- Every command and file change parsed from plain text is inferred evidence, including shell-prompt lines: it cannot verify a claim.",
       "- Missing commands or verification should be treated as missing evidence, not proof that work was not performed."
     ].join("\n")
   ];
@@ -239,16 +247,21 @@ function codeSpan(text: string): string {
   return `${fence}${padding}${value}${padding}${fence}`;
 }
 
-const VERDICT_LABELS = { supported: "Supported", contradicted: "Contradicted", unsupported: "Unsupported", stale: "Rerun needed" } as const;
+const VERDICT_LABELS = { supported: "Supported", contradicted: "Contradicted", unsupported: "Unsupported", stale: "Rerun needed", unverified: "Unverified" } as const;
 
 /** One row per claim in the final response: its verdict and the run it rests on (spec R2.5). */
 function formatLedger(ledger: ClaimsLedger, events: Array<{ id: number; idx: number }>, linkTimeline: boolean): string {
   const steps = new Map(events.map((event) => [event.id, event.idx]));
   const rows = ledger.claims.map((claim) => {
-    const evidence = claim.cited
-      ? formatRun(claim.cited, stepRef(claim.cited, steps, linkTimeline))
-      : claim.reason;
-    return `| ${escapeTable(claim.label)} | ${VERDICT_LABELS[claim.verdict]} | ${escapeTable(claim.verdict === "stale" ? `${evidence}. ${claim.reason}` : evidence)} |`;
+    // A citation shows the outcome as of the claim: a run whose outcome was
+    // recorded only after the final response shows it as unknown.
+    const evidence = !claim.cited
+      ? claim.reason
+      : claim.cited.outcome === "unknown" && hasRecordedOutcome(claim.cited)
+        ? `${codeSpan(claim.cited.command)} (outcome unknown), ${stepRef(claim.cited, steps, linkTimeline)}`
+        : formatRun(claim.cited, stepRef(claim.cited, steps, linkTimeline));
+    const detail = claim.verdict === "stale" || claim.verdict === "unverified" ? `${evidence}. ${claim.reason}` : evidence;
+    return `| ${escapeTable(claim.label)} | ${VERDICT_LABELS[claim.verdict]} | ${escapeTable(detail)} |`;
   });
   return ["| Claim | Verdict | Evidence |", "| --- | --- | --- |", ...rows].join("\n");
 }

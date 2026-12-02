@@ -1,9 +1,9 @@
-import { countBlockedAttempts, currentLedgerClaimFlags, gateHighRiskCount, isVerificationCommand, verificationTexts, LEDGER_CLAIM_CATEGORIES } from "./analyzer";
+import { countBlockedAttempts, currentGeneralSuccessFlags, currentLedgerClaimFlags, GENERAL_SUCCESS_CATEGORY, gateHighRiskCount, sessionVerification, verificationTexts, LEDGER_CLAIM_CATEGORIES, UNVERIFIED_CLAIM_CATEGORY } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
 import { defaultConfig } from "./config";
 import type { GitChange } from "./git";
 import type { CommandRecord } from "./types";
-import { getClaimsLedger, commandOutcome, hasRecordedOutcome } from "./ledger";
+import { getClaimsLedger, commandOutcome } from "./ledger";
 import { getCommands, getFileChanges, getRiskFlags, getSession, type Store } from "./store";
 
 export type GateStatus = "passed" | "failed";
@@ -34,8 +34,7 @@ const unsupportedClaimCategories = new Set([
   "missing-lint-evidence",
   "missing-typecheck-evidence",
   "missing-build-evidence",
-  "contradicted-claim",
-  "inferred-verification-evidence"
+  "contradicted-claim"
 ]);
 
 export function evaluateQualityGate(
@@ -61,7 +60,7 @@ function evaluateQualityGateSnapshot(
   const commands = getCommands(store, sessionId);
   const risks = getRiskFlags(store, sessionId);
   const files = getFileChanges(store, sessionId);
-  const verification = commands.filter((command) => hasRecordedOutcome(command) && isVerificationCommand(command, config));
+  const verification = sessionVerification(store, sessionId, commands, config);
   const checks: GateCheck[] = [];
 
   const highRisks = gateHighRiskCount(commands, risks, config);
@@ -93,14 +92,37 @@ function evaluateQualityGateSnapshot(
       message: ledger.evidenceLimitation, observed: 0, threshold: 1
     });
   }
+  // Ledger verdicts are judged under this check's config (not the audit's), so a
+  // stricter support list here, or an analysis that did not finish, cannot pass
+  // a claim the ledger rejects. Other claim flags come from the stored analysis.
+  const ledgerFlags = currentLedgerClaimFlags(ledger, config).filter((flag) => flag.category !== UNVERIFIED_CLAIM_CATEGORY);
+  // The two switches are independent: inferred evidence fails its own check
+  // unless the repository opts in, whatever allowUnsupportedFinalClaims says, and
+  // an unverified claim is never also charged as unsupported. The claim is still
+  // reported as unverified either way (trust model, decision 1). The check counts
+  // the ledger's verdicts, not risk flags: a suppression hides a flag from the
+  // risk list, but only gates.allowUnverifiedClaims can pass an unverified claim.
+  const unverified = ledger.claims.filter((claim) => claim.verdict === "unverified");
+  const optIn = config.gates.allowUnverifiedClaims ? unverifiedClaimsOptIn(session.source_adapter) : null;
+  const allowed = optIn?.allowed === true;
+  checks.push({
+    id: "unverified-claims",
+    label: "Claims backed only by inferred evidence",
+    status: unverified.length === 0 || allowed ? "passed" : "failed",
+    message: unverified.length === 0
+      ? "0 observed."
+      : `${unverified.length} unverified claim${unverified.length === 1 ? "" : "s"}${allowed ? " (allowed by gates.allowUnverifiedClaims)" : optIn ? ` (${optIn.reason})` : ""}: ${unverified.map((claim) => claim.label).join(", ")}.`,
+    observed: unverified.length,
+    threshold: allowed ? "allowed" : "<= 0"
+  });
   if (!config.gates.allowUnsupportedFinalClaims) {
-    // Ledger verdicts are judged under this check's config (not the audit's), so a
-    // stricter support list here, or an analysis that did not finish, cannot pass
-    // a claim the ledger rejects. Other claim flags come from the stored analysis.
-    const ledgerFlags = currentLedgerClaimFlags(ledger, config);
+    // The general success check is re-evaluated here too, so a session stored
+    // by an earlier version is judged by the current evidence rule.
+    const successFlags = currentGeneralSuccessFlags(store, sessionId, ledger, commands, config);
     const unsupportedClaims =
-      risks.filter((risk) => unsupportedClaimCategories.has(risk.category) && !LEDGER_CLAIM_CATEGORIES.has(risk.category)).length +
-      ledgerFlags.length;
+      risks.filter((risk) => unsupportedClaimCategories.has(risk.category) && !LEDGER_CLAIM_CATEGORIES.has(risk.category) && risk.category !== GENERAL_SUCCESS_CATEGORY).length +
+      ledgerFlags.length +
+      successFlags.length;
     const check = checkAtMost("unsupported-final-claims", "Unsupported or inferred final claims", unsupportedClaims, 0);
     for (const flag of ledgerFlags) {
       if (flag.category === "stale-verification") check.message += ` ${flag.message}`;
@@ -196,4 +218,17 @@ function isGeneratedPath(path: string, patterns: string[]): boolean {
 
 function escapeTable(value: string): string {
   return value.replaceAll("|", "\\|").replace(/\r?\n/g, " ");
+}
+
+/**
+ * Whether gates.allowUnverifiedClaims may pass this session's unverified claims.
+ * Never for a plain-text transcript: there, which command an exit code belongs
+ * to, and whether a line reports one at all, is a guess, and a wrong guess can
+ * hide a failure. Its claims need observed evidence. Other adapters record each
+ * outcome with its own command.
+ */
+function unverifiedClaimsOptIn(sourceAdapter: string | null | undefined): { allowed: boolean; reason: string } {
+  return sourceAdapter === "forensic-text"
+    ? { allowed: false, reason: "not allowed for plain-text transcripts" }
+    : { allowed: true, reason: "" };
 }

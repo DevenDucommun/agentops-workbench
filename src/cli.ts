@@ -663,9 +663,14 @@ function ingestInput(store: Store, input: ReturnType<typeof loadAdapterInput>, a
       }
     });
   }
-  const result = ingestTranscript(store, transcript, config);
-  analyzeSession(store, result.sessionId, config);
-  return result;
+  // Import and analysis commit together, so an audit interrupted between them
+  // can never leave a session with its events but without its risk flags.
+  // The nested transactions inside both become savepoints of this one.
+  return store.db.transaction(() => {
+    const result = ingestTranscript(store, transcript, config);
+    analyzeSession(store, result.sessionId, config);
+    return result;
+  }).immediate();
 }
 
 function realPathOrSelf(path: string): string {
@@ -771,8 +776,10 @@ function formatIngestResult(store: Store, sessionId: string, eventCount: number,
     const commands = getCommands(store, sessionId);
     const files = getFileChanges(store, sessionId);
     const risks = getRiskFlags(store, sessionId);
-    const observedCommands = commands.filter((command) => command.status === "observed").length;
-    const inferredCommands = commands.filter((command) => command.status === "inferred").length;
+    // Counted by the stored evidence tier (trust model, rule 5): a shell prompt
+    // parsed from text is inferred, whatever status the parser gave it.
+    const observedCommands = commands.filter((command) => command.evidenceTier === "observed").length;
+    const inferredCommands = commands.filter((command) => command.evidenceTier !== "observed").length;
     const inferredFiles = files.filter((file) => file.operation.startsWith("inferred")).length;
     const weak = risks.some((risk) => risk.category === "weak-forensic-transcript");
     lines.push(`Evidence quality: ${weak ? "weak forensic text" : "forensic text"}`);
