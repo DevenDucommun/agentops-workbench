@@ -15,6 +15,15 @@
 
 ### Changed
 
+- `agentops` no longer loads `.env` or `bunfig.toml` from its working
+  directory, in release binaries or run from source. As a recorder hook it
+  starts in the session's directory, and listing a large directory for `.env`
+  files added about 30 ms to every hook call (#157). A repository's `.env`
+  also no longer configures agentops; set variables in the environment instead.
+- `agentops recorder status` reports whether the Claude Code plugin is
+  installed for the repository, from Claude Code's installed-plugins record,
+  and `recorder enable` shows the install command only when it is needed.
+
 - The gate's verification prerequisites (`required-verification` and each
   `required-command:*`) use the claims ledger's own-outcome rule (#175). A
   command whose only outcome is a bare success status such as `completed`, with

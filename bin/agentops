@@ -1,4 +1,6 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file
 // Package entry (package.json "bin"). It shares src/main.ts with the compiled
 // binary so both dispatch `hook`, `recorder` and the CLI the same way.
+// --no-env-file: like the compiled binary, never load a `.env` from the
+// working directory (see scripts/compile-flags.ts).
 import "../src/main";

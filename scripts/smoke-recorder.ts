@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { checkChain } from "../src/eventChain";
 import { enrollRepository } from "../src/recorder/enrollment";
 import { readSpool, spoolPath } from "../src/recorder/spool";
+import { COMPILE_FLAGS } from "./compile-flags";
 
 const budgetMs = Number(process.env.AGENTOPS_HOOK_P95_BUDGET_MS ?? 50);
 const runs = Number(process.env.AGENTOPS_HOOK_SMOKE_RUNS ?? 200);
@@ -17,7 +18,7 @@ const warmup = 10;
 
 const root = mkdtempSync(join(tmpdir(), "agentops-smoke-recorder-"));
 const binary = join(root, "agentops");
-const build = Bun.spawnSync(["bun", "build", "--compile", "./src/main.ts", "--outfile", binary], { stdout: "ignore", stderr: "pipe" });
+const build = Bun.spawnSync(["bun", "build", "--compile", ...COMPILE_FLAGS, "./src/main.ts", "--outfile", binary], { stdout: "ignore", stderr: "pipe" });
 if (build.exitCode !== 0) fail(`binary build failed: ${build.stderr.toString()}`);
 
 const stateDir = join(root, "state");
