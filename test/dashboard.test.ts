@@ -337,8 +337,8 @@ test("dashboard labels forensic text evidence quality", async () => {
         level: "forensic",
         label: "Forensic text",
         sourceAdapter: "forensic-text",
-        observedCommandCount: 2,
-        inferredCommandCount: 0,
+        observedCommandCount: 0,
+        inferredCommandCount: 2,
         inferredFileCount: 2
       })
     );

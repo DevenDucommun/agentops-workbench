@@ -75,8 +75,10 @@ Every command and tool call is stored with an evidence tier, decided at
 import (`evidence_tier` on the `commands` and `tool_calls` rows):
 
 - **Observed**: a call from a structured source (recorder spool, Claude Code
-  stream or hooks, Codex exec JSON, generic JSONL) with its own recorded
-  outcome: an exit code or a terminal status.
+  stream or hooks, Codex exec JSON, generic JSONL) with an exit code or a
+  terminal status. An observed run still counts as evidence, for a claim or
+  for the verification prerequisites, only with its own recorded outcome (see
+  below): a bare `completed` status is not one.
 - **Inferred**: anything parsed from plain text, including a pasted
   `$ bun test` line followed by `Process exited with code 0`; any event its
   adapter marked inferred; and any call with no outcome of its own, since a

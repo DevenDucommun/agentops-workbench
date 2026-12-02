@@ -334,20 +334,22 @@ function buildEvidenceQuality(
   files: FileChangeRecord[],
   risks: RiskFlagRecord[]
 ): DashboardEvidenceQuality {
+  // Counted from the stored evidence tier, as the gate, ledger and audit receipt
+  // do (evidence trust model, rule 1); a row without a tier counts as inferred.
+  const observedCommandCount = commands.filter((command) => command.evidenceTier === "observed").length;
+  const inferredCommandCount = commands.length - observedCommandCount;
   if (sourceAdapter !== "forensic-text") {
     return {
       level: "structured",
       label: "Structured JSONL",
       sourceAdapter,
-      observedCommandCount: commands.length,
-      inferredCommandCount: 0,
+      observedCommandCount,
+      inferredCommandCount,
       inferredFileCount: 0,
       notes: ["Machine-readable artifact with structured event evidence."]
     };
   }
 
-  const observedCommandCount = commands.filter((command) => command.status === "observed").length;
-  const inferredCommandCount = commands.filter((command) => command.status === "inferred").length;
   const inferredFileCount = files.filter((file) => file.operation.startsWith("inferred")).length;
   const weak = risks.some((risk) => risk.category === "weak-forensic-transcript");
 
@@ -360,7 +362,7 @@ function buildEvidenceQuality(
     inferredFileCount,
     notes: weak
       ? ["No observable shell commands were found; verification evidence is missing."]
-      : ["Shell-prompt commands are observed; prose-derived command and file mentions are inferred."]
+      : ["Every command and file change parsed from plain text is inferred evidence, including shell-prompt lines."]
   };
 }
 

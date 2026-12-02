@@ -296,7 +296,7 @@ test("reports usage from native Claude Code stream JSONL", () => {
   store.db.close();
 });
 
-test("reports forensic text evidence quality and observed commands", () => {
+test("reports forensic text evidence quality and its commands as inferred", () => {
   const dir = mkdtempSync(join(tmpdir(), "agentops-test-"));
   const store = openStore(join(dir, "agentops.db"));
   const input = loadAdapterInput("fixtures/forensic-terminal-transcript.txt");
@@ -312,7 +312,7 @@ test("reports forensic text evidence quality and observed commands", () => {
   expect(commands.some((command) => command.command === "bun test" && command.status === "observed" && command.exitCode === 0)).toBe(true);
   expect(report).toContain("Adapter | forensic-text");
   expect(report).toContain("## Evidence Quality");
-  expect(report).toContain("`bun test` - observed, exit 0");
+  expect(report).toContain("`bun test` - inferred, exit 0");
   expect(report).toContain("forensic-import");
 
   store.db.close();

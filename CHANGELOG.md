@@ -4,6 +4,15 @@
 
 ### Changed
 
+- The gate's verification prerequisites (`required-verification` and each
+  `required-command:*`) use the claims ledger's own-outcome rule (#175). A
+  command whose only outcome is a bare success status such as `completed`, with
+  no exit code or linked result, no longer meets them. Sessions that relied on
+  such a command now fail those checks; record the exit code.
+- The dashboard's observed/inferred command counts and the Markdown report
+  use each run's stored evidence tier (#173). A pasted `$ bun test` line is
+  counted and labeled as inferred evidence, matching the ledger, the gate and
+  the `audit` receipt.
 - Evidence tiers and the `unverified` verdict (T2.7, evidence trust model).
   Each command and tool call is stored with an evidence tier: `observed` from a
   structured source with its own outcome, `inferred` from plain text or with no

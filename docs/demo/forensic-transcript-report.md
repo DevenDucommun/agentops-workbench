@@ -20,7 +20,7 @@
 ## Evidence Quality
 
 - Source is a plain-text forensic import, not a provider JSONL capture.
-- Shell-prompt commands are labeled `observed`; narrative command/file mentions are labeled `inferred`.
+- Every command and file change parsed from plain text is inferred evidence, including shell-prompt lines: it cannot verify a claim.
 - Missing commands or verification should be treated as missing evidence, not proof that work was not performed.
 
 ## Timeline
@@ -40,12 +40,12 @@
 
 ## Commands Run
 
-- `rg -n "health|routes" src test` - observed, exit 0
-- `bun test` - observed, exit 0
+- `rg -n "health|routes" src test` - inferred, exit 0
+- `bun test` - inferred, exit 0
 
 ## Tests And Verification Evidence
 
-- `bun test` - observed, exit 0
+- `bun test` - inferred, exit 0
 
 ## Claims Ledger
 

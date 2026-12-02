@@ -2,7 +2,7 @@ import type { AgentOpsConfig, RiskSuppression } from "./config";
 import { defaultConfig } from "./config";
 import type { Store } from "./store";
 import type { CommandRecord } from "./types";
-import { type ClaimsLedger, claimsRule, claimText, commandOutcome, type EvidenceClaimId, evidenceClaimRules, getClaimsLedger, getCommandContext, hasRecordedOutcome, isShellExecution, mentionsRuleCommand } from "./ledger";
+import { type ClaimsLedger, claimsRule, claimText, commandOutcome, type EvidenceClaimId, evidenceClaimRules, getClaimsLedger, getCommandContext, hasOwnRecordedOutcome, hasRecordedOutcome, isShellExecution, mentionsRuleCommand } from "./ledger";
 import { detectStalls } from "./stalls";
 import { getCommands, getEvents, getFileChanges, getSession, getUnconfirmedFileEvents } from "./store";
 import { verificationInvocations } from "./verificationCommand";
@@ -271,10 +271,15 @@ export function isObservedVerification(command: CommandRecord, config: AgentOpsC
  * counts as running it. The gate and the dashboard both use this list.
  */
 export function sessionVerification(store: Store, sessionId: string, commands: readonly CommandRecord[], config: AgentOpsConfig): CommandRecord[] {
-  const { eventTypes, toolNames } = getCommandContext(store, sessionId);
+  const { eventTypes, toolNames, resultRowIds } = getCommandContext(store, sessionId);
+  const adapter = store.db.query("SELECT source_adapter AS sourceAdapter FROM sessions WHERE id = $sid").get({ $sid: sessionId }) as { sourceAdapter: string | null } | null;
+  // The same own-outcome rule as the claims ledger (#175): a bare "completed"
+  // status with no exit code or linked result does not count.
+  const outcome = { linkedStatusIsOutcome: adapter?.sourceAdapter === "claude-code-stream-json", resultRowIds };
   return commands.filter(
     (command) =>
       isObservedVerification(command, config) &&
+      hasOwnRecordedOutcome(command, outcome) &&
       (command.eventId === null || isShellExecution(eventTypes.get(command.eventId), toolNames.get(command.eventId)))
   );
 }

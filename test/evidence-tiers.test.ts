@@ -613,3 +613,47 @@ describe("review 6063542874: every blocking case gets the expected verdict and c
     }
   });
 });
+
+describe("follow-ups to #168", () => {
+  const gates = (overrides: Partial<AgentOpsConfig["gates"]>): AgentOpsConfig => ({ ...defaultConfig, gates: { ...defaultConfig.gates, ...overrides } });
+
+  test("#175: a bare completed status meets neither prerequisite, as the ledger already treats it", () => {
+    const configured = gates({ requireVerification: true, requiredVerificationCommands: ["bun test"] });
+    const bare = { schemaVersion: V, type: "tool_call", toolName: "Bash", input: { cmd: "bun test" }, status: "completed" };
+    const result = run([session("bare"), bare, final("Tests passed.")], "bare.jsonl", configured);
+    const failed = result.gate.checks.filter((c) => c.status === "failed").map((c) => c.id);
+    expect(failed).toContain("required-verification");
+    expect(failed).toContain("required-command:bun test");
+    expect(result.claim?.reason).toContain("no recorded outcome");
+    // Control: the same call with its exit code meets both and supports the claim.
+    const exited = run([session("exit"), { ...bare, exitCode: 0 }, final("Tests passed.")], "exit.jsonl", configured);
+    expect([exited.gate.status, exited.claim?.verdict]).toEqual(["passed", "supported"]);
+  });
+
+  test("#173: the dashboard and Markdown report label a pasted run as inferred, like the ledger", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agentops-tiers-"));
+    writeFileSync(join(dir, "transcript.txt"), "$ bun test\nexit code 0\nFinal: Tests passed.\n");
+    const store = openStore(join(dir, "agentops.db"));
+    const input = loadAdapterInput(join(dir, "transcript.txt"));
+    const { sessionId } = ingestTranscript(store, resolveAdapter(input).parse(input, defaultConfig), defaultConfig);
+    analyzeSession(store, sessionId, defaultConfig);
+    const dashboard = getDashboardSession(store, sessionId, defaultConfig);
+    const { generateMarkdownReport } = await import("../src/report");
+    const markdown = generateMarkdownReport(store, sessionId, defaultConfig);
+    // Control: a structured observed run is still counted and shown as observed.
+    const structured = join(dir, "structured.jsonl");
+    writeFileSync(structured, `${[session("obs"), shell("bun test", "completed", 0), final("Tests passed.")].map((l) => JSON.stringify(l)).join("\n")}\n`);
+    const structuredInput = loadAdapterInput(structured);
+    const obs = ingestTranscript(store, resolveAdapter(structuredInput).parse(structuredInput, defaultConfig), defaultConfig).sessionId;
+    analyzeSession(store, obs, defaultConfig);
+    const observedDashboard = getDashboardSession(store, obs, defaultConfig);
+    const observedMarkdown = generateMarkdownReport(store, obs, defaultConfig);
+    store.db.close();
+    expect(dashboard?.evidenceQuality).toMatchObject({ observedCommandCount: 0, inferredCommandCount: 1 });
+    expect(markdown).toContain("`bun test` - inferred, exit 0");
+    expect(markdown).not.toContain("`bun test` - observed");
+    expect(markdown).not.toContain("labeled `observed`");
+    expect(observedDashboard?.evidenceQuality).toMatchObject({ observedCommandCount: 1, inferredCommandCount: 0 });
+    expect(observedMarkdown).toContain("`bun test` - completed, exit 0");
+  });
+});
