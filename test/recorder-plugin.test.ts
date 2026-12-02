@@ -207,3 +207,42 @@ describe("#157 dogfood: recorder status and enable detect the installed plugin",
     expect(await status(dir, bare)).toContain("Plugin: could not check (neither CLAUDE_CONFIG_DIR nor HOME is set)");
   });
 });
+
+describe("review 6160352318: plugin checks follow the session's directory and stay honest", () => {
+  function setup(installs: (dirs: { main: string; worktree: string }) => unknown) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "agentops-plugin-wt-")));
+    const main = join(root, "main");
+    const worktree = join(root, "wt");
+    mkdirSync(main);
+    const git = (...a: string[]) => Bun.spawnSync(["git", "-C", main, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a]);
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    git("worktree", "add", "-q", worktree);
+    const config = join(root, "claude");
+    mkdirSync(join(config, "plugins"), { recursive: true });
+    const body = installs({ main, worktree });
+    writeFileSync(join(config, "plugins", "installed_plugins.json"), typeof body === "string" ? body : JSON.stringify({ plugins: body }));
+    return { main, worktree, env: { PATH: "/usr/bin:/bin", AGENTOPS_STATE_DIR: join(root, "state"), CLAUDE_CONFIG_DIR: config } };
+  }
+
+  test("a project install in the main checkout does not count in a linked worktree", async () => {
+    const { main, worktree, env } = setup(({ main }) => ({ "agentops-recorder@agentops-workbench": [{ scope: "project", projectPath: main }] }));
+    expect((await runRecorderCommand(["status"], { cwd: main, env })).stdout).toContain("Plugin: installed (project scope)");
+    expect((await runRecorderCommand(["status"], { cwd: worktree, env })).stdout).toContain("Plugin: not installed.");
+    const on = (await runRecorderCommand(["enable"], { cwd: worktree, env })).stdout;
+    expect(on).not.toContain("New Claude Code sessions here are recorded");
+    expect(on).toContain(PLUGIN_INSTALL);
+  });
+
+  test("enable reports an unreadable plugin record as unknown, not as missing", async () => {
+    const { main, env } = setup(() => "{not json");
+    const on = (await runRecorderCommand(["enable"], { cwd: main, env })).stdout;
+    expect(on).toContain("Could not check whether the plugin is installed (could not read");
+    expect(on).not.toContain("recorded once the plugin is installed");
+  });
+
+  test("`bun run agentops` does not load .env", () => {
+    const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as { scripts: Record<string, string> };
+    expect(pkg.scripts.agentops).toBe("bun --no-env-file ./src/main.ts");
+  });
+});

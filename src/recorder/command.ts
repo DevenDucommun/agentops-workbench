@@ -27,12 +27,16 @@ export async function runRecorderCommand(args: string[], options: RecorderComman
 
   if (sub === "enable") {
     const repo = enrollRepository(cwd, stateDir);
-    const plugin = recorderPluginState(env, repo);
+    // Plugin scope is checked against this directory: a project install in the
+    // main checkout does not cover a session started in a linked worktree.
+    const plugin = recorderPluginState(env, realDirectory(cwd) ?? cwd);
     const lines = [
       `Recorder enabled for ${repo}.`,
       plugin.kind === "installed"
         ? `New Claude Code sessions here are recorded (plugin installed, ${plugin.scope} scope).`
-        : `Claude Code sessions here are recorded once the plugin is installed: ${PLUGIN_INSTALL}`
+        : plugin.kind === "missing"
+          ? `Claude Code sessions here are recorded once the plugin is installed: ${PLUGIN_INSTALL}`
+          : `Could not check whether the plugin is installed (${plugin.reason}). If it is not: ${PLUGIN_INSTALL}`
     ];
     if (!binaryOnPath(env)) lines.push(`Warning: the agentops binary is not on PATH, so the plugin's hooks will do nothing. Install it (docs/INSTALLATION.md) or set AGENTOPS_BIN.`);
     if (!gitignoresAgentops(repo)) lines.push("Warning: .agentops/ is not in .gitignore; recorded sessions are stored there. Run `agentops init` or add it.");
@@ -64,7 +68,7 @@ export async function runRecorderCommand(args: string[], options: RecorderComman
     `Turn-end verdict (recorder.verdict): ${configFlag(verdictConfigDir, "recorder", "verdict") === true ? "on" : "off"}`,
     `State directory: ${stateDir}`,
     `Recorded sessions in ${store}: ${await recordedSessions(store)}`,
-    pluginStatusLine(recorderPluginState(env, roots.main))
+    pluginStatusLine(recorderPluginState(env, here))
   ];
   return { stdout: `${lines.join("\n")}\n`, exitCode: 0 };
 }
