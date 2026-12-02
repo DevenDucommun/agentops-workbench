@@ -354,6 +354,23 @@ export function hasRecordedOutcome(command: Pick<CommandRecord, "status" | "exit
   return typeof command.exitCode === "number" || FAILED_STATUSES.has(status) || SUCCESS_STATUSES.has(status);
 }
 
+/**
+ * Whether a run recorded its own outcome: an exit code, an explicit failed
+ * status, or, in a Claude Code stream session, a success status written from
+ * the result linked to the call. A bare success status such as "completed" is
+ * not an outcome. The ledger and the gate's prerequisites both use this rule.
+ */
+export function hasOwnRecordedOutcome(
+  command: Pick<CommandRecord, "status" | "exitCode" | "eventId">,
+  context: { linkedStatusIsOutcome?: boolean; resultRowIds?: { has(rowId: number): boolean } }
+): boolean {
+  if (typeof command.exitCode === "number") return true;
+  const status = (command.status ?? "").toLowerCase();
+  if (FAILED_STATUSES.has(status)) return true;
+  if (command.eventId === null) return SUCCESS_STATUSES.has(status);
+  return Boolean(context.linkedStatusIsOutcome) && context.resultRowIds?.has(command.eventId) === true && SUCCESS_STATUSES.has(status);
+}
+
 /** A run failed when it reported a non-zero exit code or a failed status; otherwise it passed. Callers check `hasRecordedOutcome` first. */
 export function commandOutcome(command: Pick<CommandRecord, "status" | "exitCode">): "passed" | "failed" {
   if (typeof command.exitCode === "number" && command.exitCode !== 0) return "failed";
@@ -409,13 +426,7 @@ export function buildClaimsLedger(input: LedgerInput): ClaimsLedger {
   // as "completed" with none of these is not evidence, so a tool call that only
   // mentions a command (an MCP lookup, a file write) or a call from a store
   // that never recorded its result is never cited. A failure always counts.
-  const hasOwnOutcome = (command: CommandRecord) => {
-    if (typeof command.exitCode === "number") return true;
-    const status = (command.status ?? "").toLowerCase();
-    if (FAILED_STATUSES.has(status)) return true;
-    if (command.eventId === null) return SUCCESS_STATUSES.has(status);
-    return Boolean(input.linkedStatusIsOutcome) && input.resultRowIds?.has(command.eventId) === true && SUCCESS_STATUSES.has(status);
-  };
+  const hasOwnOutcome = (command: CommandRecord) => hasOwnRecordedOutcome(command, input);
   // A run with its own exit code or failed status recorded its outcome on its own
   // row; only a run whose outcome is its linked result (Claude Code) is placed at
   // that result. A later, separate result never hides or reorders an outcome
