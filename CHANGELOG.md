@@ -25,7 +25,10 @@
 - `agentops recorder status` reports whether the Claude Code plugin is
   installed for the current directory (a project install in the main checkout
   does not cover a linked worktree), from Claude Code's installed-plugins record,
-  and `recorder enable` shows the install command only when it is needed.
+  and `recorder enable` shows the install command only when it is needed. A
+  project or local install counts only for exactly its own checkout, a record
+  that cannot be read is reported as unknown, and `enable` does not promise
+  recording while the hooks cannot find `agentops`.
 
 - The gate's verification prerequisites (`required-verification` and each
   `required-command:*`) use the claims ledger's own-outcome rule (#175). A
