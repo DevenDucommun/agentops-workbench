@@ -27,8 +27,8 @@
   Set `gates.allowUnverifiedClaims: true` to pass the gate on unverified
   claims; they are still shown as unverified. A failed run still contradicts a
   claim whatever its tier, including a failure attributed to a command in text.
-  For a plain-text transcript the opt-in holds only when no non-zero exit code
-  appears anywhere in it, whichever command it was credited to.
+  The opt-in never applies to a plain-text transcript, whose outcomes are
+  guessed from prose.
 - Claim detection reads underscores as spaces, so Markdown emphasis
   (`_Tests_ passed.`) no longer hides a claim.
 - Claude Code stream: each `permission_denials` entry applies once, to the

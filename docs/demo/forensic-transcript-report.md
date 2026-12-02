@@ -12,7 +12,7 @@
 | Repo | Unknown |
 | Started | Unknown |
 | Ended | Unknown |
-| Events | 8 |
+| Events | 7 |
 | Commands | 2 |
 | Files Changed | 2 |
 | Risk Flags | 2 |
@@ -31,8 +31,7 @@
 - 4. **file_edit**: Inferred file change from plain text: src/server.ts
 - 5. **file_edit**: Inferred file change from plain text: test/server.test.ts
 - <a id="event-step-6"></a>6. **tool_call**: Observed shell command from plain text: bun test
-- 7. **audit_note**: Plain-text exit codes: 0 non-zero.
-- 8. **final_response** (assistant): Implemented the health endpoint and verified it with bun test.
+- 7. **final_response** (assistant): Implemented the health endpoint and verified it with bun test.
 
 ## Files Touched
 

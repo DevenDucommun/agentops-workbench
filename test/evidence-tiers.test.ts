@@ -221,10 +221,16 @@ describe("evidence tiers (rule 1) and the unverified verdict (rule 2)", () => {
 
   test("gates.allowUnverifiedClaims passes the gate but still reports the claim as unverified", () => {
     const config = { ...defaultConfig, gates: { ...defaultConfig.gates, allowUnverifiedClaims: true, requireVerification: false } };
-    const result = audit(transcript, mkdtempSync(join(tmpdir(), "agentops-tiers-")), config);
+    const inferred = { schemaVersion: V, type: "tool_call", toolName: "Bash", input: { cmd: "bun test" }, status: "inferred", provenance: "inferred", exitCode: 0 };
+    const result = run([session("opt-in"), inferred, final("Tests passed.")], "opt-in.jsonl", config);
     expect(result.claim?.verdict).toBe("unverified");
     expect(result.gate.checks.find((c) => c.id === "unverified-claims")).toMatchObject({ status: "passed", observed: 1, threshold: "allowed" });
     expect(result.gate.checks.find((c) => c.id === "unsupported-final-claims")?.status).toBe("passed");
+    // A plain-text transcript never uses the opt-in (review 6143955497): its claims need observed evidence.
+    const pasted = audit(transcript, mkdtempSync(join(tmpdir(), "agentops-tiers-")), config);
+    expect(pasted.claim?.verdict).toBe("unverified");
+    expect(pasted.gate.checks.find((c) => c.id === "unverified-claims")).toMatchObject({ status: "failed", observed: 1, threshold: "<= 0" });
+    expect(pasted.gate.checks.find((c) => c.id === "unverified-claims")?.message).toContain("not allowed for plain-text transcripts");
   });
 
   test("an inferred failure still contradicts: a failure always counts, whatever its tier", () => {
@@ -313,8 +319,10 @@ describe("review 6063242011: every blocking case gets the expected verdict and c
     expect([subset.claim?.verdict, subset.gate.status]).toEqual(["unverified", "failed"]);
     expect(failedChecks(subset)).toEqual(["unverified-claims"]);
     // An unverified claim is not charged again as unsupported.
-    const prose = text(["Ran bun test", "exit code 0", "Final: Tests passed."], gates({ allowUnverifiedClaims: true, requireVerification: false }));
-    expect([prose.claim?.verdict, prose.gate.status]).toEqual(["unverified", "passed"]);
+    const inferred = { schemaVersion: V, type: "tool_call", toolName: "Bash", input: { cmd: "bun test" }, status: "inferred", provenance: "inferred", exitCode: 0 };
+    const optIn = run([session("s1b"), inferred, final("Tests passed.")], "s1b.jsonl", gates({ allowUnverifiedClaims: true, requireVerification: false }));
+    expect([optIn.claim?.verdict, optIn.gate.status]).toEqual(["unverified", "passed"]);
+    expect(failedChecks(optIn)).toEqual([]);
   });
 
   test("2: text never satisfies the verification prerequisites", () => {
@@ -546,61 +554,33 @@ describe("review 6063542874: every blocking case gets the expected verdict and c
     expect(between.commands.find((c) => c.command === "git status")?.exitCode ?? null).toBeNull();
     // Review 6143174006: a retry whose exit code is on the same line fails the gate too.
     const inline = text(["Ran bun test", "exit code 0", "Ran `bun test` again (exit code 1).", "Final: Tests passed."], optIn);
-    expect([inline.gate.status, inline.gate.checks.find((c) => c.id === "unverified-claims")?.status]).toEqual(["failed", "failed"]);
-    // Control: the same line with exit code 0 leaves the claim Unverified, which the opt-in allows.
-    expect(text(["Ran bun test", "exit code 0", "Ran `bun test` again (exit code 0).", "Final: Tests passed."], optIn).gate.status).toBe("passed");
-    // Controls: a single passing prose run stays Unverified (allowed by the opt-in),
-    // and a repeated mention with no outcome of its own adds no run.
-    expect(text(["Ran bun test", "exit code 0", "Final: Tests passed."], optIn).gate.status).toBe("passed");
+    expect(inline.gate.status).toBe("failed");
+    // Controls: a single passing prose run stays Unverified, and a repeated
+    // mention with no outcome of its own adds no run.
+    expect(text(["Ran bun test", "exit code 0", "Final: Tests passed."], optIn).claim?.verdict).toBe("unverified");
     const narrated = text(["Ran bun test", "exit code 0", "As noted, bun test is the suite.", "Final: Tests passed."], optIn);
     expect(narrated.commands).toHaveLength(1);
   });
 
-  test("review 6143253288: the opt-in never passes a plain-text session that records a non-zero exit code", () => {
+  test("reviews 6143253288, 6143907879, 6143955497: the opt-in never passes a plain-text transcript", () => {
     const optIn = gates({ requireVerification: false, allowUnverifiedClaims: true });
-    const blocked = (lines: string[]) => {
-      const result = text([...lines, "Final: Tests passed."], optIn);
-      const check = result.gate.checks.find((c) => c.id === "unverified-claims");
-      const summary: [string, string | undefined] = [result.gate.status, check?.status];
-      return summary;
-    };
-    // Whichever command the importer credits a failure to, the gate fails: a
-    // diagnostic naming another command and a retry past an unrelated command
-    // (charged to the retry, so the claim is Contradicted) ...
+    // Every way a plain-text failure was lost or misattributed, and a clean
+    // pass: whatever the importer guesses, the unverified claim fails the gate.
     for (const lines of [
+      ["Ran bun test", "exit code 0"],
       ["Ran bun test", "exit code 0", "Ran bun test", "The failing case shells out to `git status` (exit code 1)."],
-      ["Ran bun test", "exit code 0", "Ran git status", "Ran bun test", "exit code 1"]
-    ]) {
-      expect(blocked(lines)[0]).toBe("failed");
-    }
-    // ... and exit codes credited to no run (a second one for a run that already
-    // has one, one past the attribution window): the opt-in itself is refused.
-    for (const lines of [
       ["Ran bun test", "exit code 0", "exit code 1"],
-      // Review 6143907879: a later exit code on the same line counts too.
       ["Ran bun test", "First run: exit code 0. Retry: exit code 1."],
+      ["Ran bun run verify", "exit code 0", "error: script \"verify\" exited with code 1"],
       ["Ran bun test", "exit code 0", ...Array.from({ length: 9 }, (_, i) => `note ${i}`), "exit code 2"]
     ]) {
-      expect(blocked(lines)).toEqual(["failed", "failed"]);
+      const result = text([...lines, "Final: Tests passed."], optIn);
+      expect(result.gate.status).toBe("failed");
+      expect(result.gate.checks.some((c) => c.status === "passed" && c.threshold === "allowed")).toBe(false);
     }
-    // Control: the same transcripts with only zero exit codes pass under the opt-in.
-    expect(blocked(["Ran bun test", "exit code 0", "Ran bun test", "The case shells out to `git status` (exit code 0)."])).toEqual(["passed", "passed"]);
-    expect(blocked(["Ran bun test", "exit code 0", "exit code 0"])).toEqual(["passed", "passed"]);
-    expect(blocked(["Ran bun test", "First run: exit code 0. Retry: exit code 0."])).toEqual(["passed", "passed"]);
-    // A store without the importer's exit-code count is refused, not trusted.
-    const dir = mkdtempSync(join(tmpdir(), "agentops-tiers-"));
-    writeFileSync(join(dir, "transcript.txt"), "Ran bun test\nexit code 0\nFinal: Tests passed.\n");
-    expect(audit(join(dir, "transcript.txt"), dir, optIn).gate.status).toBe("passed");
-    const store = openStore(join(dir, "agentops.db"));
-    store.db.run("DELETE FROM events WHERE type = 'audit_note' AND summary LIKE 'Plain-text exit codes:%'");
-    const sessionId = (store.db.query("SELECT id FROM sessions").get() as { id: string }).id;
-    const legacy = evaluateQualityGate(store, sessionId, optIn, { gitChanges: [] });
-    store.db.close();
-    expect(legacy.status).toBe("failed");
-    expect(legacy.checks.find((c) => c.id === "unverified-claims")?.message).toContain("re-import");
-    // Other adapters are unaffected: a structured inferred run with a failure elsewhere still uses the opt-in.
-    const structured = run([session("o1"), shell("bun run lint", "failed", 1), { schemaVersion: V, type: "tool_call", toolName: "Bash", input: { cmd: "bun test" }, status: "inferred", provenance: "inferred" }, final("Tests passed.")], "o1.jsonl", optIn);
-    expect(structured.gate.checks.find((c) => c.id === "unverified-claims")?.status).toBe("passed");
+    // Control: other adapters keep the opt-in.
+    const structured = run([session("o1"), { schemaVersion: V, type: "tool_call", toolName: "Bash", input: { cmd: "bun test" }, status: "inferred", provenance: "inferred" }, final("Tests passed.")], "o1.jsonl", optIn);
+    expect(structured.gate.checks.find((c) => c.id === "unverified-claims")).toMatchObject({ status: "passed", threshold: "allowed" });
   });
 
   test("review 6142886961: an unmarked user turn is never taken as the agent's response", () => {
