@@ -19,6 +19,13 @@ permissions:
   contents: read
   pull-requests: write
 
+# One run per pull request at a time (#174): an overlapping run's comment would
+# change the other gate comments mid-test, and two runs could each create a
+# comment. Queued, never cancelled, so a run's cleanup always finishes.
+concurrency:
+  group: action-comment-test-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
 jobs:
   sticky-comment:
     name: Sticky comment is created, then updated
