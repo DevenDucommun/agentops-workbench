@@ -11,7 +11,9 @@ async function writeOutput(stream: typeof Bun.stdout, text: string): Promise<voi
     await Bun.write(stream, text);
   } catch (error) {
     // A downstream reader such as head may finish before the command does.
-    if (!(error instanceof Error && "code" in error && error.code === "EPIPE")) throw error;
+    // Through a socket (as Bun.spawn and some shells connect stdout on macOS)
+    // a closed reader reports ENOTCONN instead of EPIPE.
+    if (!(error instanceof Error && "code" in error && (error.code === "EPIPE" || error.code === "ENOTCONN"))) throw error;
   }
 }
 

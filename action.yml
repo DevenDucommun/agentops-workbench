@@ -10,7 +10,7 @@ inputs:
     description: Agent run artifact paths or globs (newline- or space-separated), e.g. a `codex exec --json` or `claude -p --output-format stream-json` capture.
     required: true
   version:
-    description: AgentOps release tag to install (e.g. v3.2.0). Defaults to the latest release; pin it for reproducible gates.
+    description: AgentOps release tag to install (e.g. v3.4.0). Defaults to the latest release; pin it for reproducible gates.
     required: false
     default: latest
   agentops-path:

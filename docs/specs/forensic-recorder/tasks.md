@@ -75,7 +75,9 @@ Sizes are relative effort: S, M or L.
   covers evidence freshness and agreement across surfaces. [#161](https://github.com/DevenDucommun/agentops-workbench/pull/161)
   tracks recognition of real verification commands. Regression rows for every
   #154 case: `test/evidence-tiers.test.ts`.
-- [ ] **T2.6 (S) Release v3.4.0.** Complete T2.7 and the
+- [x] **T2.6 (S) Release v3.4.0.** Released 2026-12-02, ahead of v3.3.0: the
+  recorder ships in it as a preview until T1.9 passes. T2.2 moves to a later
+  release. Complete T2.7 and the
   [integrated acceptance checks](https://github.com/DevenDucommun/agentops-workbench/issues/157),
   including creating and updating the same opt-in PR comment on GitHub.
 

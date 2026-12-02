@@ -5,14 +5,16 @@ hooks, in the repositories you enroll. There is no wrapper command to remember:
 start `claude` as usual, and when the session ends it shows up in
 `agentops sessions`, `agentops look`, `agentops check` and the dashboard.
 
-Status: preview, targeted at v3.3.0. Design:
+Status: preview, included in the v3.4.0 release binary. It leaves preview
+when its dogfood gate passes (T1.9). Design:
 [forensic recorder spec](specs/forensic-recorder/spec.md).
 
 ## Requirements
 
-- An `agentops` command with recorder support on `PATH`. For the preview,
-  use [Run From Source](../README.md#run-from-source-development). The v3.2.0
-  release binary predates the recorder. If the command lives elsewhere, export
+- An `agentops` command with recorder support on `PATH`: the v3.4.0 or later
+  release binary ([installation](INSTALLATION.md)), or
+  [Run From Source](../README.md#run-from-source-development). Earlier release
+  binaries predate the recorder. If the command lives elsewhere, export
   `AGENTOPS_BIN=/path/to/agentops` in the shell you start `claude` from.
 - Claude Code with plugin support. macOS or Linux.
 

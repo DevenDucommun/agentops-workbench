@@ -28,9 +28,9 @@ AgentOps answers those questions from the run's own event stream and turns them 
 
 ## Status
 
-- Latest release: [`v3.2.0`](https://github.com/DevenDucommun/agentops-workbench/releases/tag/v3.2.0) — `agentops check` ships as a [GitHub Action](#github-action) that fails a pull request when the agent run behind it lacks verification evidence
+- Latest release: [`v3.4.0`](https://github.com/DevenDucommun/agentops-workbench/releases/tag/v3.4.0) — the evidence ledger: claims about tests, lint, typecheck and builds cite the run that supports or contradicts them, in the CLI, the PR comment, the dashboard and the [GitHub Action](#github-action)
 - Install: one command, standalone binaries for macOS and Linux (no Bun, no clone)
-- Next releases on the [roadmap](docs/ROADMAP.md) are the opt-in Claude Code recorder (v3.3) and the evidence ledger (v3.4). The [release checks](docs/specs/forensic-recorder/tasks.md) track the recorder pilot and verification of ledger verdicts.
+- The opt-in Claude Code recorder ships in v3.4.0 as a preview; it leaves preview when its dogfood gate passes. Next on the [roadmap](docs/ROADMAP.md) is provenance (v3.5). The [release checks](docs/specs/forensic-recorder/tasks.md) track the recorder pilot.
 
 <details>
 <summary>Technical status</summary>
@@ -72,9 +72,10 @@ agentops open
 
 ### Record Claude Code sessions automatically (preview)
 
-The v3.2.0 release binary predates the recorder. For the preview, follow
-[Run From Source](#run-from-source-development) and start Claude Code from a
-shell with the checkout’s `bin` directory on `PATH`. Install the recorder
+The v3.4.0 release binary includes the recorder preview. Install it
+([Install](#install)), or follow [Run From Source](#run-from-source-development)
+and start Claude Code from a shell with the checkout’s `bin` directory on
+`PATH`. Install the recorder
 plugin once, then enable each repository you want recorded:
 
 ```text
@@ -274,7 +275,7 @@ surfaces and experimental boundaries.
 Gate pull requests on an agent run artifact:
 
 ```yaml
-- uses: DevenDucommun/agentops-workbench@v3.2.0
+- uses: DevenDucommun/agentops-workbench@v3.4.0
   with:
     artifact: codex-session.jsonl
 ```
