@@ -4,63 +4,59 @@
 [![Release](https://img.shields.io/github/v/release/DevenDucommun/agentops-workbench)](https://github.com/DevenDucommun/agentops-workbench/releases)
 [![License](https://img.shields.io/github/license/DevenDucommun/agentops-workbench)](LICENSE)
 
-AgentOps Workbench is a local observability and audit tool for AI coding-agent runs. It helps teams understand what an agent did, what it changed, what evidence supports its final answer, and where the run created risk.
+AgentOps Workbench is a local observability and audit tool for AI coding-agent
+runs. It shows what an agent did, what it changed, what evidence supports its
+final answer, and where the run created risk, and it turns that into a
+merge-readiness decision: **ready**, **needs review**, or **blocked**.
 
-It is built for post-hoc review of Claude Code, Codex, PAI/KAI-style, and other coding-agent workflows through a shared JSONL event schema.
+It reviews Claude Code, Codex, PAI/KAI-style and other coding-agent runs through
+a shared JSONL event schema. Everything runs locally: a CLI, a SQLite store and
+a local dashboard.
 
-![AgentOps Workbench decision dashboard](docs/assets/dashboard-v2.0.0-ready.png)
+![AgentOps Workbench dashboard showing a ready session](docs/assets/dashboard-ready.png)
 
-## Problem
+## Why
 
-AI coding agents can execute long, high-impact workflows across files, shell commands, MCP tools, tests, and external systems. The transcript usually contains the truth, but it is hard to inspect after the fact.
+Coding agents run long, high-impact workflows across files, shell commands, MCP
+tools and tests. The transcript holds the truth, but it is hard to inspect
+after the fact. AgentOps answers the review questions from the run's own event
+stream:
 
-Engineering leaders need a compact answer to:
-
-- What did the agent do?
-- Which files and commands were involved?
-- Did it run tests or only claim success?
+- What did the agent do, and which files and commands were involved?
+- Did it run tests, or only claim success?
 - Did it touch risky paths or expose secrets?
-- How long did it take and how much did it cost?
 - Where did it retry, stall, or change direction?
-- Is the output good enough to trust?
-
-AgentOps answers those questions from the run's own event stream and turns them into a merge-readiness decision: **ready**, **needs review**, or **blocked**.
+- How long did it take and what did it cost?
 
 ## Status
 
-- Latest release: [`v3.4.0`](https://github.com/DevenDucommun/agentops-workbench/releases/tag/v3.4.0) — the evidence ledger: claims about tests, lint, typecheck and builds cite the run that supports or contradicts them, in the CLI, the PR comment, the dashboard and the [GitHub Action](#github-action)
-- Install: one command, standalone binaries for macOS and Linux (no Bun, no clone)
-- The opt-in Claude Code recorder ships in v3.4.0 as a preview; it leaves preview when its dogfood gate passes. Next on the [roadmap](docs/ROADMAP.md) is provenance (v3.5). The [release checks](docs/specs/forensic-recorder/tasks.md) track the recorder pilot.
-
-<details>
-<summary>Technical status</summary>
-
-- The development branch includes the recorder, claim citations, and retry/stall signals ahead of the published release.
-- Adapters checked against Codex CLI 0.166 and Claude Code 2.1
-- Capabilities: stable local review workflow with simplified product commands, guided first-run setup, first-class Codex and Claude Code capture commands, forensic plain-text import, deterministic quality gates for CI/PR workflows, read-only MCP session/report lookup, OpenInference-style JSON span export, decision-quality dashboard views, documented compatibility for schemas, adapters, CLI commands, config, reports, exports, migrations, privacy defaults, and release smoke coverage
-- Runtime model: local CLI, local SQLite, stdout reports
-- Distribution model: standalone self-contained binaries (macOS/Linux, arm64/x64) via the `curl | sh` installer or release download; source clone with Bun for development; npm publication still deferred
-- Native Codex exec JSONL ingestion: implemented
-- Native Claude Code stream JSON ingestion: implemented with synthetic fixture coverage
-
-</details>
+- Latest release: [`v3.4.0`](https://github.com/DevenDucommun/agentops-workbench/releases/tag/v3.4.0).
+  Its evidence ledger links each claim about tests, lint, typecheck and builds
+  to the run that supports or contradicts it, in the CLI, the PR comment, the
+  dashboard and the [GitHub Action](#github-action).
+- The opt-in [Claude Code recorder](#record-claude-code-sessions-automatically-preview)
+  ships as a preview. It leaves preview when its dogfood gate in the
+  [release checks](docs/specs/forensic-recorder/tasks.md) passes.
+- Next on the [roadmap](docs/ROADMAP.md): provenance (v3.5).
+- Adapters are checked against Codex CLI 0.166 and Claude Code 2.1.
 
 ## Install
 
-Download the standalone binary — no Bun, no clone, no PATH setup:
+Download the standalone binary. You don't need Bun or a clone:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/DevenDucommun/agentops-workbench/main/install.sh | sh
 agentops --help
 ```
 
-The installer detects your OS/arch (macOS and Linux, arm64/x64), downloads the
-matching binary from the [latest release](https://github.com/DevenDucommun/agentops-workbench/releases/latest),
-and installs it to `/usr/local/bin` (override with `AGENTOPS_INSTALL_DIR`). You
-can also grab a binary from the release page directly. The binary is
-self-contained — the Bun runtime and SQLite are bundled in.
+The installer picks the binary for your OS and architecture (macOS or Linux,
+arm64 or x64) from the
+[latest release](https://github.com/DevenDucommun/agentops-workbench/releases/latest)
+and installs it to `/usr/local/bin`. Set `AGENTOPS_INSTALL_DIR` to install it
+somewhere else. The binary bundles the Bun runtime and SQLite. See
+[Installation](docs/INSTALLATION.md) for details and for running from source.
 
-Then try it on synthetic fixtures:
+Then try it on the synthetic fixtures:
 
 ```bash
 agentops init
@@ -72,11 +68,8 @@ agentops open
 
 ### Record Claude Code sessions automatically (preview)
 
-The v3.4.0 release binary includes the recorder preview. Install it
-([Install](#install)), or follow [Run From Source](#run-from-source-development)
-and start Claude Code from a shell with the checkout’s `bin` directory on
-`PATH`. Install the recorder
-plugin once, then enable each repository you want recorded:
+Install the recorder plugin once, then enable each repository you want
+recorded:
 
 ```text
 /plugin install agentops-recorder --marketplace DevenDucommun/agentops-workbench
@@ -86,98 +79,61 @@ plugin once, then enable each repository you want recorded:
 agentops recorder enable
 ```
 
-Every Claude Code session in that repository then appears in `agentops sessions`
-when it ends, with no wrapper command. See the [recorder guide](docs/RECORDER.md).
+When a Claude Code session in that repository ends, it appears in
+`agentops sessions`, with no wrapper command. `agentops recorder status`
+reports which repositories are enabled and whether the plugin is installed.
+See the [recorder guide](docs/RECORDER.md).
 
-## Run From Source (development)
+## Review a run
 
-Requirements: [Bun](https://bun.sh/) and Git.
-
-```bash
-git clone https://github.com/DevenDucommun/agentops-workbench.git
-cd agentops-workbench
-bun install
-export PATH="$PWD/bin:$PATH"   # so you can type `agentops` instead of ./bin/agentops
-
-agentops init
-agentops demo
-agentops look
-agentops check
-agentops save
-agentops open
-```
-
-The `agentops` command is the repo's `bin/agentops` (a Bun script). The `PATH`
-line above makes it available in the current shell; add it to your shell profile
-to keep it. Without it, run the binary directly as `./bin/agentops <command>`.
-
-For a no-surprises demo, inspect generated synthetic artifacts in
-[docs/demo](docs/demo/README.md), or regenerate them locally:
-
-```bash
-bun run demo:artifacts
-bun run smoke:demo-artifacts
-```
-
-For a new audited run:
+Launch a new audited run:
 
 ```bash
 agentops run codex "review the current diff"
-agentops look
-```
-
-or:
-
-```bash
 agentops run claude "review the current diff"
 agentops look
 ```
 
-For after-the-fact review, import an existing machine-readable JSONL artifact:
+Or import an artifact after the fact:
 
 ```bash
 agentops audit path/to/session.jsonl
 ```
 
-To create an auditable artifact without the AgentOps wrapper, run the provider
-in its machine-readable mode:
+To create one without the AgentOps wrapper, run the provider in its
+machine-readable mode:
 
 ```bash
 codex exec --json "review the current diff" > codex-session.jsonl
 claude -p --output-format stream-json --verbose "review the current diff" > claude-session.jsonl
 ```
 
-Plain terminal output and copied chat text can be imported for best-effort
-forensic review:
+Plain terminal output and copied chat text can be imported too
+(`agentops audit path/to/transcript.txt`). These forensic imports are
+lower-fidelity: reports label the adapter `forensic-text`, mark commands as
+`observed` or `inferred`, and flag weak transcripts. Missing evidence stays
+missing.
 
-```bash
-agentops audit path/to/transcript.txt
-```
+## Dashboard
 
-Forensic text imports are lower-fidelity than provider JSONL. Reports label the
-adapter as `forensic-text`, mark shell-prompt commands as `observed`, mark
-narrative command/file mentions as `inferred`, and flag weak transcripts that
-do not include observable commands.
+`agentops open` serves a local dashboard from SQLite. For each session it shows
+the merge-readiness decision, each claim checked against its evidence (linked
+to the step that supports it), the timeline, and a risk drilldown. The
+synthetic fixtures cover all three decisions:
 
-## Dashboard Preview
+**Ready**: verification evidence present, no blocking risks.
 
-The local dashboard reads from SQLite and surfaces a merge-readiness decision,
-claim-vs-evidence checks, and a risk drilldown for each session. The synthetic
-demo fixtures exercise three decision states:
+![Dashboard: a ready session whose test claim links to the step that ran the tests](docs/assets/dashboard-ready.png)
 
-**Ready** — verification evidence present, no blocking risks:
+**Needs review**: at least one risk to look at before merging.
 
-![AgentOps Workbench dashboard — a session in the ready state with verification evidence and no blocking risks](docs/assets/dashboard-v2.0.0-ready.png)
+![Dashboard: a needs-review session with one flagged risk](docs/assets/dashboard-needs-review.png)
 
-**Needs review** — at least one risk to look at before merging:
+**Blocked**: high-severity risks or unsupported success claims.
 
-![AgentOps Workbench dashboard — a session in the needs-review state with a flagged risk](docs/assets/dashboard-v2.0.0-needs-review.png)
+![Dashboard: a blocked session with high-severity risks and a success claim missing evidence](docs/assets/dashboard-blocked.png)
 
-**Blocked** — high-severity risks or unsupported success claims:
-
-![AgentOps Workbench dashboard — a session in the blocked state showing high-severity risks and missing evidence](docs/assets/dashboard-v2.0.0-blocked.png)
-
-Reproduce these states locally:
+Reproduce them:
 
 ```bash
 agentops audit ./fixtures/sample-session.jsonl
@@ -186,89 +142,31 @@ agentops audit ./fixtures/risky-session.jsonl
 agentops open
 ```
 
-Generate a repo-aware PR report:
+See [Dashboard](docs/DASHBOARD.md).
+
+## CLI
 
 ```bash
-agentops save pr
+agentops init        # guided first-run setup
+agentops demo        # load the synthetic demo sessions
+agentops run …       # launch Codex or Claude Code and ingest the run
+agentops audit …     # import an existing artifact
+agentops status      # what is stored
+agentops look        # inspect the latest session
+agentops check       # run the quality gate
+agentops save        # write the review bundle
+agentops open        # local dashboard
 ```
 
-Expose local AgentOps evidence to MCP clients:
+`agentops save` writes `agentops-report.md`, `agentops-pr-comment.md`,
+`agentops-gate.json` and `agentops-session.json`. Save one file with
+`agentops save report|pr|json`; `agentops save json --format openinference`
+exports OpenInference-style spans.
 
-```bash
-agentops mcp
-```
-
-Check public-readiness hygiene:
-
-```bash
-agentops scan-publication
-```
-
-Validate large synthetic-session performance:
-
-```bash
-bun run smoke:large-session
-```
-
-Validate tracked synthetic demo artifacts:
-
-```bash
-bun run smoke:demo-artifacts
-```
-
-## Installation
-
-See [Install](#install) above for the standalone binary (recommended) and
-[Run From Source](#run-from-source-development) for the Bun clone path. Full
-details — PATH usage, `bun link`, release-archive caveats, and packaging — are in
-[docs/INSTALLATION.md](docs/INSTALLATION.md).
-
-## Current CLI
-
-Regular workflow:
-
-```bash
-agentops init
-agentops demo
-agentops run codex "review the current change"
-agentops run claude "review the current change"
-agentops audit ./fixtures/sample-session.jsonl
-agentops status
-agentops look
-agentops check
-agentops save
-agentops open
-```
-
-`agentops save` writes a local review bundle with default filenames:
-
-- `agentops-report.md`
-- `agentops-pr-comment.md`
-- `agentops-gate.json`
-- `agentops-session.json`
-
-Specific saves are available when needed:
-
-```bash
-agentops save report
-agentops save pr
-agentops save json
-agentops save json --repo
-agentops save json --format openinference
-agentops check --save
-```
-
-Advanced commands `adapters`, `config`, `sessions`, and `scan-publication`
-remain available. There are two intents — launch a new run (`agentops run`,
-with `--no-ingest` to write the artifact only) and review an existing artifact
-(`agentops audit`, with `--quiet` to ingest only). The `v1.x`
-`review｜report｜export｜gate｜repo-report｜pr｜inspect｜dashboard｜ingest｜show`
-commands were removed in `v2.0.0`; `capture`/`import` and the
-`save repo-json｜trace｜gate` kinds were folded into flags in `v3.0.0`. See
-[CLI reference](docs/CLI.md) and [Compatibility policy](docs/COMPATIBILITY.md).
-
-See [Compatibility policy](docs/COMPATIBILITY.md) for the stable `v3.0.0`
-surfaces and experimental boundaries.
+Other commands: `sessions`, `recorder`, `mcp`, `doctor`, `slow-turns`,
+`adapters`, `config` and `scan-publication`. See the
+[CLI reference](docs/CLI.md). Stable surfaces, and the v1.x and v2.x commands
+that were removed, are listed in the [compatibility policy](docs/COMPATIBILITY.md).
 
 ## GitHub Action
 
@@ -280,193 +178,79 @@ Gate pull requests on an agent run artifact:
     artifact: codex-session.jsonl
 ```
 
-The job fails when the AgentOps quality gate fails, and the result is written
-to the job summary. See [Quality gates](docs/QUALITY_GATES.md#github-action)
-for inputs, outputs and the opt-in sticky PR comment.
+The job fails when the quality gate fails, and the result goes to the job
+summary. See [Quality gates](docs/QUALITY_GATES.md#github-action) for inputs,
+outputs and the opt-in sticky PR comment.
 
-## MCP Server
+## MCP server
 
 `agentops mcp` starts a local stdio MCP server for read-only lookup of stored
-sessions, inspection output, session reports, quality gates, and repo reports.
-It does not ingest artifacts, run agents, post to GitHub, or read private
-transcript stores.
+sessions, reports and quality gates. It does not ingest artifacts, run agents,
+post to GitHub, or read private transcript stores. See [MCP server](docs/MCP.md).
 
-See [MCP server](docs/MCP.md) for available tools and client configuration.
+## Supported artifacts
 
-## Supported Artifacts
+| Adapter | Input |
+| --- | --- |
+| `agentops-jsonl` | canonical `agentops.event.v1` JSONL from any source (Claude Code, Codex, PAI/KAI, …); the `source` field keeps provenance |
+| `claude-code-stream-json` | `claude -p --output-format stream-json --verbose` |
+| `codex-exec-jsonl` | `codex exec --json` |
+| `forensic-text` | plain terminal output or copied chat text, best effort |
 
-AgentOps currently ingests normalized post-hoc JSONL exports plus native Claude
-Code and Codex CLI event streams:
+The adapter is detected automatically; `agentops adapters --input <file>` shows
+which one applies. Every adapter has synthetic fixtures under
+[`fixtures/`](fixtures/). Parsing Claude Code or Codex private transcript files
+is out of scope. See the [capture guide](docs/CAPTURE_GUIDE.md) and the
+[event schema](docs/EVENT_SCHEMA.md).
 
-- `agentops-jsonl`: canonical `agentops.event.v1` JSONL — any sanitized export
-  (Claude Code, Codex, PAI/KAI, ...); provenance is preserved in each record's
-  `source` field
-- `claude-code-stream-json`: native `claude -p --output-format stream-json` JSONL stream
-- `codex-exec-jsonl`: native `codex exec --json` JSONL stream
-- `forensic-text`: best-effort plain terminal transcript or copied coding-agent text
+## Privacy and safety
 
-`agentops run` launches Codex or Claude Code and ingests the result. Add
-`--no-ingest` to write the native JSONL artifact without ingesting it:
+AgentOps is local-first:
 
-```bash
-agentops run codex "summarize the repo risk areas"
-agentops run claude "review the current change"
-agentops run codex "summarize the repo risk areas" --no-ingest
-```
+- The database lives at `.agentops/agentops.db` (override with `AGENTOPS_DB`).
+  `.agentops/`, local databases and env files are ignored by git.
+- Redaction runs before storage. Raw payloads are not stored; their hashes are.
+- `agentops run` writes raw captures under `.agentops/captures/`. Review them
+  before publishing them or turning them into fixtures.
+- Forensic imports can contain shell prompts, local paths, secrets or account
+  identifiers. Keep real transcripts under ignored local paths until redaction
+  has been reviewed.
+- Public fixtures are synthetic, and `agentops scan-publication` runs a
+  baseline public-readiness check.
 
-Raw captures are written under `.agentops/captures/` by default and should be
-reviewed before publishing or turning into fixtures.
+## Not in scope
 
-PAI-compatible post-hoc exports use the same canonical JSONL schema and are
-auto-detected as `agentops-jsonl`:
-
-```bash
-agentops audit ./fixtures/pai-export-session.jsonl --quiet
-agentops look
-agentops save report
-```
-
-Synthetic Claude Code and Codex exports are the same canonical AgentOps JSONL,
-distinguished only by their `source` field:
-
-```bash
-agentops audit ./fixtures/claude-code-session.jsonl --quiet
-agentops audit ./fixtures/claude-code-stream-session.jsonl --quiet
-agentops audit ./fixtures/codex-session.jsonl --quiet
-agentops audit ./fixtures/codex-exec-session.jsonl --quiet
-agentops adapters --input ./fixtures/codex-session.jsonl
-```
-
-The `claude-code-session` and `codex-session` fixtures are canonical
-`agentops-jsonl` export examples (`source: claude-code` / `source: codex`). The
-`codex-exec-session` fixture represents the native `codex exec --json` stream
-shape with synthetic data.
-The `claude-code-stream-json` fixture represents the native
-`claude -p --output-format stream-json --verbose` stream shape with synthetic
-data.
-
-Forensic text import is intentionally narrower than transcript-store scraping:
-
-```bash
-agentops audit ./fixtures/forensic-terminal-transcript.txt
-agentops audit ./fixtures/forensic-final-only.txt
-agentops audit ./fixtures/forensic-codex-final-output.txt
-agentops audit ./fixtures/forensic-claude-text-output.txt
-```
-
-Use it for saved terminal output or copied chat text when JSONL is unavailable.
-It can infer commands, files, and final claims, but missing evidence remains
-missing evidence. Raw Claude/Codex private transcript-file parsing remains out
-of scope.
-
-To inspect adapter detection:
-
-```bash
-agentops adapters --input ./fixtures/codex-session.jsonl
-agentops adapters --input ./fixtures/claude-code-stream-session.jsonl
-agentops adapters --input ./fixtures/codex-exec-session.jsonl
-```
-
-## Privacy And Safety
-
-AgentOps is local-first by design:
-
-- The default SQLite database lives at `.agentops/agentops.db`.
-- `.agentops/`, `.agents/`, local databases, and env files are ignored by git.
-- Raw payload storage is disabled by default.
-- Raw payload hashes are stored by default.
-- Redaction runs before storage by default.
-- Public fixtures are synthetic.
-- `agentops scan-publication` provides a baseline public-readiness check.
-- Forensic imports may contain shell prompts, local paths, environment output,
-  copied secrets, or account identifiers. Keep real transcripts under ignored
-  local paths until redaction has been reviewed.
-
-Override the database path when needed:
-
-```bash
-AGENTOPS_DB=/path/to/agentops.db agentops sessions
-```
+Hosted SaaS, multi-user auth, a distributed-trace waterfall UI, model
+benchmarking, deep semantic evals, and changing agent behavior.
 
 ## Documentation
 
-Current user-facing docs:
-
-- [Installation](docs/INSTALLATION.md) (includes packaging strategy)
-- [CLI reference](docs/CLI.md) (includes the repo report / `save pr`)
-- [Capture guide](docs/CAPTURE_GUIDE.md)
-- [Dashboard](docs/DASHBOARD.md)
-- [MCP server](docs/MCP.md)
-- [Quality gates](docs/QUALITY_GATES.md)
-- [Exports](docs/EXPORT.md)
-- [Configuration](docs/CONFIGURATION.md)
-- [Demo artifacts](docs/demo/README.md)
-
-Architecture and compatibility:
-
-- [Architecture](docs/ARCHITECTURE.md)
-- [Compatibility policy](docs/COMPATIBILITY.md)
-- [Event schema](docs/EVENT_SCHEMA.md) (includes standards mapping)
-- [Adapter strategy](docs/ADAPTER_STRATEGY.md) (includes the hook envelope shape)
-- [Publication and privacy plan](docs/PUBLICATION_AND_PRIVACY.md)
-
-Planning:
-
-- [Roadmap](docs/ROADMAP.md): v3.2 and later, all proposed
-
-Release docs:
-
-- [Release checklist](docs/RELEASE_CHECKLIST.md) (includes the release flow)
-- [Changelog](CHANGELOG.md)
-
-Historical planning, research, and the Spec-Kit MVP artifacts live under
-[docs/archive](docs/archive/): roadmaps, project brief, preliminary plan,
-research landscape, native adapter research, PAI integration plan, design
-decisions, pre-1.0 release records, and the Spec-Kit constitution/spec/plan/tasks.
-
-## Example Report Sections
-
-- Session summary
-- Timeline of major actions
-- Files touched
-- Commands run
-- Tests and verification evidence
-- Risk flags
-- Stalls/retries/loops
-- Cost/token summary, when available
-- Final outcome assessment
-
-## Non-Goals For Current Releases
-
-- Hosted SaaS
-- Multi-user auth
-- Full distributed-trace / OTLP-style waterfall UI (the local decision dashboard is a supported feature)
-- Model benchmarking
-- Deep semantic evals
-- Direct modification of agent behavior
-- Raw Claude Code transcript-file parsing
-
-## Tech Direction
-
-- TypeScript + Bun
-- SQLite for local storage
-- Markdown report output first
-- Local decision dashboard as a supported first-class surface
-- Adapter-based ingestion for Claude Code, KAI, and future runners
+- Using it: [Installation](docs/INSTALLATION.md) · [CLI](docs/CLI.md) ·
+  [Capture guide](docs/CAPTURE_GUIDE.md) · [Recorder](docs/RECORDER.md) ·
+  [Dashboard](docs/DASHBOARD.md) · [Quality gates](docs/QUALITY_GATES.md) ·
+  [Exports](docs/EXPORT.md) · [MCP](docs/MCP.md) ·
+  [Configuration](docs/CONFIGURATION.md) · [Demo artifacts](docs/demo/README.md)
+- Design: [Architecture](docs/ARCHITECTURE.md) ·
+  [Event schema](docs/EVENT_SCHEMA.md) ·
+  [Adapter strategy](docs/ADAPTER_STRATEGY.md) ·
+  [Compatibility](docs/COMPATIBILITY.md) ·
+  [Publication and privacy](docs/PUBLICATION_AND_PRIVACY.md)
+- Project: [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) ·
+  [Release checklist](docs/RELEASE_CHECKLIST.md) ·
+  [Archive](docs/archive/) (earlier roadmaps, research and the Spec-Kit MVP)
 
 ## Development
 
+Requires [Bun](https://bun.sh/) and Git. Built with TypeScript, Bun and SQLite.
+
 ```bash
+git clone https://github.com/DevenDucommun/agentops-workbench.git
+cd agentops-workbench
 bun install --frozen-lockfile
 bun run ci
+export PATH="$PWD/bin:$PATH"   # run `agentops` from source
 ```
 
-To use the exact `agentops` command during local development, put the repo's `bin` directory on your path:
-
-```bash
-export PATH="$PWD/bin:$PATH"
-agentops audit ./fixtures/sample-session.jsonl
-agentops look
-agentops check
-agentops save
-```
+`bin/agentops` runs the CLI from source. Regenerate and check the demo
+artifacts with `bun run demo:artifacts` and `bun run smoke:demo-artifacts`.
+`bun run smoke:large-session` checks performance on a large synthetic session.

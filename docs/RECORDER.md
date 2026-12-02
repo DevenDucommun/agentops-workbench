@@ -13,7 +13,7 @@ when its dogfood gate passes (T1.9). Design:
 
 - An `agentops` command with recorder support on `PATH`: the v3.4.0 or later
   release binary ([installation](INSTALLATION.md)), or
-  [Run From Source](../README.md#run-from-source-development). Earlier release
+  [running from source](INSTALLATION.md#from-source-fresh-clone). Earlier release
   binaries predate the recorder. If the command lives elsewhere, export
   `AGENTOPS_BIN=/path/to/agentops` in the shell you start `claude` from.
 - Claude Code with plugin support. macOS or Linux.
