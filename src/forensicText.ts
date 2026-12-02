@@ -92,18 +92,6 @@ export function parseForensicTextTranscript(
 
   for (const entry of meaningfulLines) {
     const exitCode = extractExitCode(entry.line);
-    // A prose line that names a command and its exit code ("Ran `bun test` again
-    // (exit code 1).") is that command's own run, with that outcome.
-    const sameLine = exitCode === null || extractObservedCommand(entry.line) ? null : extractInferredCommand(entry.line);
-    if (exitCode !== null && sameLine) {
-      repeated = null;
-      seenCommands.add(sameLine);
-      const event = inferredCommandEvent(sameLine, entry.lineNumber);
-      event.exitCode = exitCode;
-      commandEvents.push({ event, lineNumber: entry.lineNumber });
-      events.push(event);
-      continue;
-    }
     if (exitCode !== null) {
       // An exit code belongs to the most recent command, and only if that command
       // has none yet; never to an earlier command past a newer prompt.
@@ -175,6 +163,12 @@ export function parseForensicTextTranscript(
     events.push(forensicNote("Low-confidence forensic import: no shell commands were observed in the plain-text transcript.", "missing"));
   }
 
+  // Which command an exit code belongs to is a guess in plain text, so the gate
+  // never relies on it to allow unverified claims: it reads this count of every
+  // non-zero exit code anywhere in the transcript instead (see FORENSIC_EXIT_CODES).
+  const nonZeroExitCodes = meaningfulLines.filter((entry) => (extractExitCode(entry.line) ?? 0) !== 0).length;
+  events.push(forensicNote(forensicExitCodeSummary(nonZeroExitCodes)));
+
   // Claims are read from every non-user line (evidence trust model, rule 4),
   // built independently of the bounded response: a later turn marker, or a
   // short unmarked last line, cannot hide a claim. The bounded response, when
@@ -211,6 +205,16 @@ export function parseForensicTextTranscript(
   };
 
   return config.privacy.redactBeforeStore ? redactValue(transcript) : transcript;
+}
+
+/**
+ * The importer's count of non-zero exit codes in a plain-text transcript,
+ * stored as an audit note's summary (kept even when raw payloads are not).
+ */
+export const FORENSIC_EXIT_CODES = /^Plain-text exit codes: (\d+) non-zero\.$/;
+
+function forensicExitCodeSummary(count: number): string {
+  return `Plain-text exit codes: ${count} non-zero.`;
 }
 
 function forensicNote(summary: string, status: "inferred" | "missing" = "inferred"): RawEvent {

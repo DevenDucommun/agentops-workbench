@@ -4,7 +4,8 @@ import { defaultConfig } from "./config";
 import type { GitChange } from "./git";
 import type { CommandRecord } from "./types";
 import { getClaimsLedger, commandOutcome } from "./ledger";
-import { getCommands, getFileChanges, getRiskFlags, getSession, type Store } from "./store";
+import { FORENSIC_EXIT_CODES } from "./forensicText";
+import { getCommands, getEvents, getFileChanges, getRiskFlags, getSession, type Store } from "./store";
 
 export type GateStatus = "passed" | "failed";
 
@@ -103,15 +104,17 @@ function evaluateQualityGateSnapshot(
   // the ledger's verdicts, not risk flags: a suppression hides a flag from the
   // risk list, but only gates.allowUnverifiedClaims can pass an unverified claim.
   const unverified = ledger.claims.filter((claim) => claim.verdict === "unverified");
+  const optIn = config.gates.allowUnverifiedClaims ? unverifiedClaimsOptIn(store, sessionId, session.source_adapter) : null;
+  const allowed = optIn?.allowed === true;
   checks.push({
     id: "unverified-claims",
     label: "Claims backed only by inferred evidence",
-    status: unverified.length === 0 || config.gates.allowUnverifiedClaims ? "passed" : "failed",
+    status: unverified.length === 0 || allowed ? "passed" : "failed",
     message: unverified.length === 0
       ? "0 observed."
-      : `${unverified.length} unverified claim${unverified.length === 1 ? "" : "s"}${config.gates.allowUnverifiedClaims ? " (allowed by gates.allowUnverifiedClaims)" : ""}: ${unverified.map((claim) => claim.label).join(", ")}.`,
+      : `${unverified.length} unverified claim${unverified.length === 1 ? "" : "s"}${allowed ? " (allowed by gates.allowUnverifiedClaims)" : optIn ? ` (${optIn.reason})` : ""}: ${unverified.map((claim) => claim.label).join(", ")}.`,
     observed: unverified.length,
-    threshold: config.gates.allowUnverifiedClaims ? "allowed" : "<= 0"
+    threshold: allowed ? "allowed" : "<= 0"
   });
   if (!config.gates.allowUnsupportedFinalClaims) {
     // The general success check is re-evaluated here too, so a session stored
@@ -216,4 +219,26 @@ function isGeneratedPath(path: string, patterns: string[]): boolean {
 
 function escapeTable(value: string): string {
   return value.replaceAll("|", "\\|").replace(/\r?\n/g, " ");
+}
+
+/**
+ * Whether gates.allowUnverifiedClaims may pass this session's unverified claims.
+ * In a plain-text transcript the command an exit code belongs to is a guess, and
+ * a wrong guess can lose a failure. So the opt-in holds there only when the
+ * importer counted no non-zero exit code anywhere in the transcript, whichever
+ * command it was credited to. A store without that count (imported before it
+ * existed) is refused: re-import it. Other adapters record each outcome with its
+ * own command and are unaffected.
+ */
+function unverifiedClaimsOptIn(store: Store, sessionId: string, sourceAdapter: string | null | undefined): { allowed: boolean; reason: string } {
+  if (sourceAdapter !== "forensic-text") return { allowed: true, reason: "" };
+  const counts = getEvents(store, sessionId)
+    .filter((event) => event.type === "audit_note")
+    .map((event) => FORENSIC_EXIT_CODES.exec(event.summary)?.[1])
+    .filter((count): count is string => count !== undefined);
+  if (counts.length !== 1) return { allowed: false, reason: "not allowed: no plain-text exit-code count stored; re-import the transcript" };
+  const nonZero = Number(counts[0]);
+  return nonZero === 0
+    ? { allowed: true, reason: "" }
+    : { allowed: false, reason: `not allowed: the transcript records ${nonZero} non-zero exit code${nonZero === 1 ? "" : "s"}` };
 }

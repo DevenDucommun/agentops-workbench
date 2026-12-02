@@ -109,6 +109,13 @@ that accepts text-derived evidence can set
 comment and dashboard still show the claim as `unverified`, and the dashboard
 still asks for review.
 
+For a plain-text transcript (`forensic-text`), the opt-in holds only when the
+transcript records no non-zero exit code anywhere. Which command an exit code
+belongs to is a guess in plain text, and a wrong guess could hide a failure, so
+any non-zero exit code refuses the opt-in, whichever command it was credited
+to. The importer stores this count as an audit note. A store imported before
+the count existed is refused too: re-import the transcript.
+
 Stores written before tiers existed are classified on read. Rows from the
 `forensic-text` adapter, with an `inferred` status or retained `inferred`
 provenance, or without an outcome, are inferred. A generic JSONL row whose raw
