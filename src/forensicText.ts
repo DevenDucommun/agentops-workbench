@@ -285,8 +285,10 @@ function extractFinalResponse(lines: Array<{ line: string; lineNumber: number }>
     return collapse(parts.join(" ")) || null;
   }
 
-  const candidates = lines
-    .filter((entry) => !extractObservedCommand(entry.line) && !extractExitCode(entry.line))
+  // Unmarked: the last few longer lines outside user turns, so a user's words
+  // are never taken as the agent's response (evidence trust model, rule 4).
+  const candidates = nonUserEntries(lines)
+    .filter((entry) => !extractExitCode(entry.line))
     .map((entry) => entry.line)
     .filter((line) => line.length > 20);
   const tail = candidates.slice(-3).join(" ");
@@ -303,13 +305,17 @@ const USER_TURN = /^(?:user|human|you|me)\s*:/i;
  * the next speaker turn or shell prompt.
  */
 function nonUserLines(lines: Array<{ line: string; lineNumber: number }>): string[] {
-  const parts: string[] = [];
+  return nonUserEntries(lines).map((entry) => entry.line);
+}
+
+function nonUserEntries<T extends { line: string }>(lines: T[]): T[] {
+  const parts: T[] = [];
   let inUserTurn = false;
   for (const entry of lines) {
     if (USER_TURN.test(entry.line)) inUserTurn = true;
     else if (TURN_MARKER.test(entry.line) || extractObservedCommand(entry.line)) inUserTurn = false;
     if (inUserTurn || extractObservedCommand(entry.line)) continue;
-    parts.push(entry.line);
+    parts.push(entry);
   }
   return parts;
 }

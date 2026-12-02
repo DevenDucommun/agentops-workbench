@@ -776,8 +776,10 @@ function formatIngestResult(store: Store, sessionId: string, eventCount: number,
     const commands = getCommands(store, sessionId);
     const files = getFileChanges(store, sessionId);
     const risks = getRiskFlags(store, sessionId);
-    const observedCommands = commands.filter((command) => command.status === "observed").length;
-    const inferredCommands = commands.filter((command) => command.status === "inferred").length;
+    // Counted by the stored evidence tier (trust model, rule 5): a shell prompt
+    // parsed from text is inferred, whatever status the parser gave it.
+    const observedCommands = commands.filter((command) => command.evidenceTier === "observed").length;
+    const inferredCommands = commands.filter((command) => command.evidenceTier !== "observed").length;
     const inferredFiles = files.filter((file) => file.operation.startsWith("inferred")).length;
     const weak = risks.some((risk) => risk.category === "weak-forensic-transcript");
     lines.push(`Evidence quality: ${weak ? "weak forensic text" : "forensic text"}`);

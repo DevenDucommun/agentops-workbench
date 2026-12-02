@@ -1,4 +1,4 @@
-import { countBlockedAttempts, currentGeneralSuccessFlags, currentLedgerClaimFlags, GENERAL_SUCCESS_CATEGORY, gateHighRiskCount, isObservedVerification, verificationTexts, LEDGER_CLAIM_CATEGORIES, UNVERIFIED_CLAIM_CATEGORY } from "./analyzer";
+import { countBlockedAttempts, currentGeneralSuccessFlags, currentLedgerClaimFlags, GENERAL_SUCCESS_CATEGORY, gateHighRiskCount, sessionVerification, verificationTexts, LEDGER_CLAIM_CATEGORIES, UNVERIFIED_CLAIM_CATEGORY } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
 import { defaultConfig } from "./config";
 import type { GitChange } from "./git";
@@ -60,7 +60,7 @@ function evaluateQualityGateSnapshot(
   const commands = getCommands(store, sessionId);
   const risks = getRiskFlags(store, sessionId);
   const files = getFileChanges(store, sessionId);
-  const verification = commands.filter((command) => isObservedVerification(command, config));
+  const verification = sessionVerification(store, sessionId, commands, config);
   const checks: GateCheck[] = [];
 
   const highRisks = gateHighRiskCount(commands, risks, config);

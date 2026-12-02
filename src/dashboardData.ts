@@ -1,4 +1,4 @@
-import { claimsFinalSuccess, countBlockedAttempts, evaluateEvidenceClaims, gateHighRiskCount, finalClaimTexts, generalSuccessVerification, isObservedVerification } from "./analyzer";
+import { claimsFinalSuccess, countBlockedAttempts, evaluateEvidenceClaims, gateHighRiskCount, finalClaimTexts, generalSuccessVerification, sessionVerification } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
 import { requiredCommandChecks } from "./gate";
 import { type ClaimsLedger, commandOutcome, hasRecordedOutcome, evidenceClaimRules, getClaimsLedger, type LedgerClaim } from "./ledger";
@@ -311,7 +311,7 @@ function readDashboardSession(store: Store, sessionId: string, config: AgentOpsC
   const risks = getRiskFlags(store, sessionId);
   const files = getFileChanges(store, sessionId);
   // The gate's eligibility rule, so readiness and named requirements agree with `agentops check`.
-  const verification = commands.filter((command) => isObservedVerification(command, config));
+  const verification = sessionVerification(store, sessionId, commands, config);
   const decision = buildDashboardDecision(events, commands, risks, verification, getClaimsLedger(store, sessionId, config), config);
   return {
     session: toDashboardSessionRecord(session),

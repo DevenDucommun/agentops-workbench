@@ -511,6 +511,38 @@ describe("review 6063542874: every blocking case gets the expected verdict and c
     expect(judge("neutral.jsonl", [session("g-neutral"), lint, lookup, final("Proceeding to the next file.")])[0]).toEqual([]);
   });
 
+  test("review 6142886961: a non-shell lookup never satisfies the verification prerequisites", () => {
+    const config = gates({ requiredVerificationCommands: ["bun test"] });
+    const prerequisites = (name: string, lines: Lines) => {
+      const { dir, path } = imported(name, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+      const store = openStore(join(dir, "agentops.db"));
+      const input = loadAdapterInput(path);
+      const { sessionId } = ingestTranscript(store, resolveAdapter(input).parse(input, config), config);
+      analyzeSession(store, sessionId, config);
+      const failed = evaluateQualityGate(store, sessionId, config, { gitChanges: [] }).checks.filter((c) => c.status === "failed").map((c) => c.id);
+      const count = getDashboardSession(store, sessionId, config)?.decision.mergeReadiness.verificationCount;
+      store.db.close();
+      const result: [string[], number | undefined] = [failed, count];
+      return result;
+    };
+    const lint = { schemaVersion: V, type: "tool_call", toolName: "Bash", input: { cmd: "bun run lint" }, status: "inferred", provenance: "inferred" };
+    const call = (toolName: string) => ({ schemaVersion: V, type: "tool_call", toolName, input: { cmd: "bun test" }, status: "completed", exitCode: 0 });
+    const neutral = final("Here is the requested patch.");
+    const lookup = prerequisites("lookup.jsonl", [session("p-lookup"), lint, call("reference.lookup"), neutral]);
+    expect(lookup[0]).toContain("required-verification");
+    expect(lookup[1]).toBe(0);
+    // Control: the same call as a shell execution satisfies both prerequisites.
+    expect(prerequisites("bash.jsonl", [session("p-bash"), lint, call("Bash"), neutral])).toEqual([[], 1]);
+  });
+
+  test("review 6142886961: an unmarked user turn is never taken as the agent's response", () => {
+    const optional = gates({ requireVerification: false });
+    const status = (speaker: string) => text(["$ git status", `${speaker}: _Implemented_ this elsewhere yesterday.`], optional).gate.status;
+    expect(status("User")).toBe("passed");
+    // Control: the same words from the assistant are a claim with no verification.
+    expect(status("Assistant")).toBe("failed");
+  });
+
   test("4: a citation shows the outcome as of the claim", () => {
     const s = "stream-r4";
     const render = (lines: Lines) => {

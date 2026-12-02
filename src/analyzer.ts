@@ -2,7 +2,7 @@ import type { AgentOpsConfig, RiskSuppression } from "./config";
 import { defaultConfig } from "./config";
 import type { Store } from "./store";
 import type { CommandRecord } from "./types";
-import { type ClaimsLedger, claimsRule, claimText, commandOutcome, type EvidenceClaimId, evidenceClaimRules, getClaimsLedger, getCommandContext, hasRecordedOutcome, mentionsRuleCommand } from "./ledger";
+import { type ClaimsLedger, claimsRule, claimText, commandOutcome, type EvidenceClaimId, evidenceClaimRules, getClaimsLedger, getCommandContext, hasRecordedOutcome, isShellExecution, mentionsRuleCommand } from "./ledger";
 import { detectStalls } from "./stalls";
 import { getCommands, getEvents, getFileChanges, getSession, getUnconfirmedFileEvents } from "./store";
 import { verificationInvocations } from "./verificationCommand";
@@ -262,6 +262,21 @@ export function currentGeneralSuccessFlags(store: Store, sessionId: string, ledg
  */
 export function isObservedVerification(command: CommandRecord, config: AgentOpsConfig): boolean {
   return command.evidenceTier !== "inferred" && hasRecordedOutcome(command) && isVerificationCommand(command, config);
+}
+
+/**
+ * The session's verification for the prerequisites (required verification and
+ * named required commands): observed verification runs that were shell
+ * executions. A non-shell tool call whose arguments mention a verifier never
+ * counts as running it. The gate and the dashboard both use this list.
+ */
+export function sessionVerification(store: Store, sessionId: string, commands: readonly CommandRecord[], config: AgentOpsConfig): CommandRecord[] {
+  const { eventTypes, toolNames } = getCommandContext(store, sessionId);
+  return commands.filter(
+    (command) =>
+      isObservedVerification(command, config) &&
+      (command.eventId === null || isShellExecution(eventTypes.get(command.eventId), toolNames.get(command.eventId)))
+  );
 }
 
 export function isVerificationCommand(command: CommandRecord | string, config: AgentOpsConfig = defaultConfig): boolean {
