@@ -2,6 +2,7 @@
 // platform via `bun build --compile`. Output lands in dist/. The release
 // workflow uploads these as GitHub release assets; install.sh downloads them.
 import { mkdirSync, rmSync } from "node:fs";
+import { COMPILE_FLAGS } from "./compile-flags";
 
 const targets = [
   { asset: "agentops-darwin-arm64", target: "bun-darwin-arm64" },
@@ -19,6 +20,7 @@ for (const { asset, target } of targets) {
     "bun",
     "build",
     "--compile",
+    ...COMPILE_FLAGS,
     `--target=${target}`,
     "./src/main.ts",
     "--outfile",

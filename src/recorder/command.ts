@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, readdirSync, statSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { defaultStateDir, enrolledRepository, enrollRepository, findRepositoryRoots, unenrollRepository } from "./enrollment";
 import { forgottenPath, spoolGeneration, spoolPath, unforget, withSpoolLock } from "./spool";
 
@@ -27,9 +27,16 @@ export async function runRecorderCommand(args: string[], options: RecorderComman
 
   if (sub === "enable") {
     const repo = enrollRepository(cwd, stateDir);
+    // Plugin scope is checked against this directory: a project install in the
+    // main checkout does not cover a session started in a linked worktree.
+    const plugin = recorderPluginState(env, realDirectory(cwd) ?? cwd);
     const lines = [
       `Recorder enabled for ${repo}.`,
-      `Claude Code sessions here are recorded once the plugin is installed: ${PLUGIN_INSTALL}`
+      plugin.kind === "installed"
+        ? `New Claude Code sessions here are recorded (plugin installed, ${plugin.scope} scope).`
+        : plugin.kind === "missing"
+          ? `Claude Code sessions here are recorded once the plugin is installed: ${PLUGIN_INSTALL}`
+          : `Could not check whether the plugin is installed (${plugin.reason}). If it is not: ${PLUGIN_INSTALL}`
     ];
     if (!binaryOnPath(env)) lines.push(`Warning: the agentops binary is not on PATH, so the plugin's hooks will do nothing. Install it (docs/INSTALLATION.md) or set AGENTOPS_BIN.`);
     if (!gitignoresAgentops(repo)) lines.push("Warning: .agentops/ is not in .gitignore; recorded sessions are stored there. Run `agentops init` or add it.");
@@ -61,9 +68,49 @@ export async function runRecorderCommand(args: string[], options: RecorderComman
     `Turn-end verdict (recorder.verdict): ${configFlag(verdictConfigDir, "recorder", "verdict") === true ? "on" : "off"}`,
     `State directory: ${stateDir}`,
     `Recorded sessions in ${store}: ${await recordedSessions(store)}`,
-    `Plugin install: ${PLUGIN_INSTALL}`
+    pluginStatusLine(recorderPluginState(env, here))
   ];
   return { stdout: `${lines.join("\n")}\n`, exitCode: 0 };
+}
+
+export type PluginState = { kind: "installed"; scope: string } | { kind: "missing" } | { kind: "unknown"; reason: string };
+
+/**
+ * Whether Claude Code has the recorder plugin installed for `repo`, from its
+ * plugins/installed_plugins.json under CLAUDE_CONFIG_DIR, else $HOME/.claude.
+ * A user-scope install counts everywhere; a project or local install only in
+ * its own project directory and below. Only the given environment is read, so
+ * an environment without HOME or CLAUDE_CONFIG_DIR reports "unknown".
+ */
+export function recorderPluginState(env: NodeJS.ProcessEnv, repo: string): PluginState {
+  const configDir = env.CLAUDE_CONFIG_DIR || (env.HOME ? join(env.HOME, ".claude") : "");
+  if (!configDir) return { kind: "unknown", reason: "neither CLAUDE_CONFIG_DIR nor HOME is set" };
+  const file = join(configDir, "plugins", "installed_plugins.json");
+  if (!existsSync(file)) return { kind: "missing" };
+  let plugins: unknown;
+  try {
+    plugins = (JSON.parse(readFileSync(file, "utf8")) as { plugins?: unknown }).plugins;
+  } catch {
+    return { kind: "unknown", reason: `could not read ${file}` };
+  }
+  if (!plugins || typeof plugins !== "object") return { kind: "unknown", reason: `unrecognized format in ${file}` };
+  const here = realDirectory(repo) ?? repo;
+  for (const [key, installs] of Object.entries(plugins as Record<string, unknown>)) {
+    if (!key.startsWith("agentops-recorder@") || !Array.isArray(installs)) continue;
+    for (const install of installs as { scope?: unknown; projectPath?: unknown }[]) {
+      if (install?.scope === "user") return { kind: "installed", scope: "user" };
+      if (typeof install?.projectPath !== "string" || typeof install.scope !== "string") continue;
+      const project = realDirectory(install.projectPath) ?? install.projectPath;
+      if (here === project || here.startsWith(project + sep)) return { kind: "installed", scope: install.scope };
+    }
+  }
+  return { kind: "missing" };
+}
+
+function pluginStatusLine(plugin: PluginState): string {
+  if (plugin.kind === "installed") return `Plugin: installed (${plugin.scope} scope)`;
+  if (plugin.kind === "missing") return `Plugin: not installed. In Claude Code: ${PLUGIN_INSTALL}`;
+  return `Plugin: could not check (${plugin.reason}). If it is not installed: ${PLUGIN_INSTALL}`;
 }
 
 /**

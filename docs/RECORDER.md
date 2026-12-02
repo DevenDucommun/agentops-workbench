@@ -50,7 +50,9 @@ Status: preview, targeted at v3.3.0. Design:
    agentops check
    ```
 
-Check the setup at any time with `agentops recorder status`. Stop recording a
+Check the setup at any time with `agentops recorder status`: it shows whether
+the repository is enabled, whether the plugin is installed for it, and whether
+the `agentops` binary is on `PATH`. Stop recording a
 repository with `agentops recorder disable`. Delete one recorded session, from
 the store and the spool, with `agentops recorder forget <session-id>`.
 

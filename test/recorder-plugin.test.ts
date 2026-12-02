@@ -156,3 +156,93 @@ test("recorder disable names the store AGENTOPS_DB points to", async () => {
   const out = (await runRecorderCommand(["disable"], { cwd: dir, env })).stdout;
   expect(out).toContain(join(dir, "review.db"));
 });
+
+describe("#157 dogfood: recorder status and enable detect the installed plugin", () => {
+  function setup(installs: unknown) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "agentops-plugin-state-")));
+    const dir = join(root, "repo");
+    mkdirSync(join(dir, "src"), { recursive: true });
+    Bun.spawnSync(["git", "init", "-q", dir]);
+    const config = join(root, "claude");
+    if (installs !== undefined) {
+      mkdirSync(join(config, "plugins"), { recursive: true });
+      writeFileSync(join(config, "plugins", "installed_plugins.json"), typeof installs === "string" ? installs : JSON.stringify({ version: 2, plugins: installs }));
+    }
+    return { root, dir, env: { PATH: "/usr/bin:/bin", AGENTOPS_STATE_DIR: join(root, "state"), CLAUDE_CONFIG_DIR: config } };
+  }
+  const status = async (dir: string, env: Record<string, string>) => (await runRecorderCommand(["status"], { cwd: join(dir, "src"), env })).stdout;
+
+  test("a user-scope install: status says installed and drops the install hint, enable says sessions are recorded", async () => {
+    const { dir, env } = setup({ "agentops-recorder@agentops-workbench": [{ scope: "user", version: "3.3.0-dev" }] });
+    const out = await status(dir, env);
+    expect(out).toContain("Plugin: installed (user scope)");
+    expect(out).not.toContain(PLUGIN_INSTALL);
+    const on = (await runRecorderCommand(["enable"], { cwd: dir, env })).stdout;
+    expect(on).toContain("New Claude Code sessions here are recorded (plugin installed, user scope).");
+    expect(on).not.toContain(PLUGIN_INSTALL);
+  });
+
+  test("a project install counts only in its own project", async () => {
+    const mine = setup({});
+    const here = setup({ "agentops-recorder@other-marketplace": [{ scope: "project", projectPath: mine.dir }] });
+    // The fixture's install record points at another repository: not installed here.
+    expect(await status(here.dir, here.env)).toContain(`Plugin: not installed. In Claude Code: ${PLUGIN_INSTALL}`);
+    const own = setup({});
+    writeFileSync(join(own.env.CLAUDE_CONFIG_DIR, "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "agentops-recorder@agentops-workbench": [{ scope: "local", projectPath: own.dir }] } }));
+    expect(await status(own.dir, own.env)).toContain("Plugin: installed (local scope)");
+  });
+
+  test("no install record, another plugin only, or an unreadable record", async () => {
+    const none = setup(undefined);
+    expect(await status(none.dir, none.env)).toContain(`Plugin: not installed. In Claude Code: ${PLUGIN_INSTALL}`);
+    const other = setup({ "agentops-recorder-fork@x": [{ scope: "user" }], "something@y": [{ scope: "user" }] });
+    expect(await status(other.dir, other.env)).toContain("Plugin: not installed.");
+    const broken = setup("{not json");
+    expect(await status(broken.dir, broken.env)).toContain(`Plugin: could not check (could not read ${join(broken.env.CLAUDE_CONFIG_DIR, "plugins", "installed_plugins.json")}). If it is not installed: ${PLUGIN_INSTALL}`);
+  });
+
+  test("without HOME or CLAUDE_CONFIG_DIR the check is reported as unknown, never as installed", async () => {
+    const { dir, env } = setup(undefined);
+    const { CLAUDE_CONFIG_DIR: _, ...bare } = env;
+    expect(await status(dir, bare)).toContain("Plugin: could not check (neither CLAUDE_CONFIG_DIR nor HOME is set)");
+  });
+});
+
+describe("review 6160352318: plugin checks follow the session's directory and stay honest", () => {
+  function setup(installs: (dirs: { main: string; worktree: string }) => unknown) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "agentops-plugin-wt-")));
+    const main = join(root, "main");
+    const worktree = join(root, "wt");
+    mkdirSync(main);
+    const git = (...a: string[]) => Bun.spawnSync(["git", "-C", main, "-c", "user.name=t", "-c", "user.email=t", "-c", "commit.gpgsign=false", ...a]);
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    git("worktree", "add", "-q", worktree);
+    const config = join(root, "claude");
+    mkdirSync(join(config, "plugins"), { recursive: true });
+    const body = installs({ main, worktree });
+    writeFileSync(join(config, "plugins", "installed_plugins.json"), typeof body === "string" ? body : JSON.stringify({ plugins: body }));
+    return { main, worktree, env: { PATH: "/usr/bin:/bin", AGENTOPS_STATE_DIR: join(root, "state"), CLAUDE_CONFIG_DIR: config } };
+  }
+
+  test("a project install in the main checkout does not count in a linked worktree", async () => {
+    const { main, worktree, env } = setup(({ main }) => ({ "agentops-recorder@agentops-workbench": [{ scope: "project", projectPath: main }] }));
+    expect((await runRecorderCommand(["status"], { cwd: main, env })).stdout).toContain("Plugin: installed (project scope)");
+    expect((await runRecorderCommand(["status"], { cwd: worktree, env })).stdout).toContain("Plugin: not installed.");
+    const on = (await runRecorderCommand(["enable"], { cwd: worktree, env })).stdout;
+    expect(on).not.toContain("New Claude Code sessions here are recorded");
+    expect(on).toContain(PLUGIN_INSTALL);
+  });
+
+  test("enable reports an unreadable plugin record as unknown, not as missing", async () => {
+    const { main, env } = setup(() => "{not json");
+    const on = (await runRecorderCommand(["enable"], { cwd: main, env })).stdout;
+    expect(on).toContain("Could not check whether the plugin is installed (could not read");
+    expect(on).not.toContain("recorded once the plugin is installed");
+  });
+
+  test("`bun run agentops` does not load .env", () => {
+    const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as { scripts: Record<string, string> };
+    expect(pkg.scripts.agentops).toBe("bun --no-env-file ./src/main.ts");
+  });
+});
