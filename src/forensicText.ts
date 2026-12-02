@@ -96,15 +96,17 @@ export function parseForensicTextTranscript(
       // An exit code belongs to the most recent command, and only if that command
       // has none yet; never to an earlier command past a newer prompt.
       const previous = commandEvents.at(-1);
-      if (previous && entry.lineNumber - previous.lineNumber <= 8 && previous.event.exitCode === undefined) {
-        previous.event.exitCode = exitCode;
-        previous.event.status = previous.event.status === "inferred" ? "inferred" : "observed";
-      } else if (repeated && entry.lineNumber - repeated.lineNumber <= 8 && (!previous || repeated.lineNumber > previous.lineNumber)) {
-        // A repeated prose run with its own outcome: record it, so a failed retry is never lost.
+      // The nearest command line owns the exit code. A repeated prose run newer than
+      // the last recorded command is that line: record it, so a failed retry is never
+      // lost or charged to an unrelated command in between.
+      if (repeated && entry.lineNumber - repeated.lineNumber <= 8 && (!previous || repeated.lineNumber > previous.lineNumber)) {
         const event = inferredCommandEvent(repeated.command, repeated.lineNumber);
         event.exitCode = exitCode;
         commandEvents.push({ event, lineNumber: repeated.lineNumber });
         events.push(event);
+      } else if (previous && entry.lineNumber - previous.lineNumber <= 8 && previous.event.exitCode === undefined) {
+        previous.event.exitCode = exitCode;
+        previous.event.status = previous.event.status === "inferred" ? "inferred" : "observed";
       }
       repeated = null;
       continue;

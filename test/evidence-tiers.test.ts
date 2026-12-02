@@ -540,6 +540,10 @@ describe("review 6063542874: every blocking case gets the expected verdict and c
     const retry = text(["Ran bun test", "exit code 0", "Ran bun test", "exit code 1", "Final: Tests passed."], optIn);
     expect(retry.commands.map((c) => c.exitCode)).toEqual([0, 1]);
     expect([retry.claim?.verdict, retry.claim?.cited?.exitCode, retry.gate.status]).toEqual(["contradicted", 1, "failed"]);
+    // Review 6143064661: an unrelated command with no outcome in between does not take the retry's exit code.
+    const between = text(["Ran bun test", "exit code 0", "Ran git status", "Ran bun test", "exit code 1", "Final: Tests passed."], optIn);
+    expect([between.claim?.verdict, between.claim?.cited?.exitCode, between.gate.status]).toEqual(["contradicted", 1, "failed"]);
+    expect(between.commands.find((c) => c.command === "git status")?.exitCode ?? null).toBeNull();
     // Controls: a single passing prose run stays Unverified (allowed by the opt-in),
     // and a repeated mention with no outcome of its own adds no run.
     expect(text(["Ran bun test", "exit code 0", "Final: Tests passed."], optIn).gate.status).toBe("passed");
