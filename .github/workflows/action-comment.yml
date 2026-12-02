@@ -125,6 +125,10 @@ jobs:
           ID: ${{ steps.first.outputs.comment-id }}
         run: |
           # Delete only this run's keyed comment, after confirming its marker.
-          if gh api "repos/$GITHUB_REPOSITORY/issues/comments/$ID" --jq '.body | startswith(env.MARKER)' | grep -qx true; then
+          # A failed ownership read fails the step, so a left-behind comment is visible.
+          owned="$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/$ID" --jq '.body | startswith(env.MARKER)')"
+          if [ "$owned" = true ]; then
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$ID"
+          else
+            echo "::warning::Comment $ID no longer carries this run's marker; left in place."
           fi
