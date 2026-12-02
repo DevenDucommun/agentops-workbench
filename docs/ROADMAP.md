@@ -32,8 +32,8 @@ ordered tasks:
 
 | Release | Milestone | Answers |
 |---------|-----------|---------|
-| v3.3.0 | Recorder: Claude Code plugin using documented hooks, with redaction at write time and hash-chained per-session spools | What did this session do? (no manual capture) |
-| v3.4.0 | Evidence ledger: claims cite events as supported/unsupported/contradicted; retry/stall rules; blocked-attempt policy (the v3.2 carry-over) | Did its claims have evidence? |
+| v3.3.0 | Recorder: Claude Code plugin using documented hooks, with redaction at write time and hash-chained per-session spools. **In v3.4.0 as a preview**; leaves preview when the dogfood gate (T1.9) passes | What did this session do? (no manual capture) |
+| v3.4.0 | Evidence ledger: claims cite events as supported/unsupported/contradicted; retry/stall rules; blocked-attempt policy (the v3.2 carry-over). **Shipped 2026-12-02**; the new claim categories (T2.2) move to a later release | Did its claims have evidence? |
 | v3.5.0 | Provenance: `agentops blame`, commit to session mapping | Which session wrote this line? |
 | v3.6.0 | Integrity: `agentops verify`, offline evidence bundles | Has the record been altered? |
 | v3.7.0 | Telemetry: `agentops trends`, dashboard trends, OTLP export | Where do agents retry, stall or skip verification? |
@@ -83,8 +83,8 @@ fixture, and fails the job on a fixture that should be blocked
 treated as untrusted, and state stays under `$RUNNER_TEMP`, never in the
 checkout.
 
-**Still open from v3.2, now scheduled in the v3.4.0 evidence ledger
-(proposed):**
+**Carried from v3.2 and shipped in v3.4.0** (retry and stall rules, T2.3; the
+blocked-attempt policy, T2.4):
 
 - **Retry and stall detection.** The README lists "Stalls/retries/loops" as a
   report section, but no analyzer rule produces it today. Add deterministic

@@ -1,8 +1,40 @@
 # Changelog
 
-## Unreleased
+## v3.4.0 - 2026-12-02
+
+The evidence ledger release. Final-response claims about tests, lint,
+typecheck and builds now get a verdict that cites the run behind it. This
+release also includes the Claude Code recorder as a **preview**: it stays
+preview until its dogfood gate (#157) passes, and its plugin is installed from
+the marketplace on `main`.
 
 ### Added
+
+- Claims ledger (T2.1): each test, lint, typecheck or build claim in the
+  final response is `supported`, `unsupported` or `contradicted` by the latest
+  matching run before it, and cites that run. A claim whose latest run failed
+  raises `contradicted-claim`. An unfinished run is never evidence.
+- The ledger is shown in the session report, the PR comment and the dashboard
+  (T2.5).
+- Stall rules (T2.3): the same command re-run after a failure with no change in
+  between, and repeated edits to the same file, raise stall flags.
+- Verification evidence agrees across the gate, the dashboard and the Action
+  (#160): verification needs a recorded outcome, a file change after a passing
+  run means it must be rerun, required verification commands block dashboard
+  readiness, and the Action summary and comment cite the failed command, its
+  outcome and its step. Echoed commands and Make dry runs are not verification
+  (#161).
+- `agentops slow-turns` reports recurring delays across completed Codex turns,
+  traces slow steps to the calls behind them, and attributes explicit waits to
+  the jobs they waited on.
+- Claude Code recorder (preview, T1.4-T1.8): the `agentops-recorder` plugin
+  records every session in repositories enabled with `agentops recorder
+  enable`, through Claude Code hooks. Records are redacted at write time and
+  hash-chained per session, and each session is imported into the
+  repository's store when it ends, with links to the commits it made. Also
+  `agentops recorder disable`, `status` and `forget <session-id>`, an optional
+  turn-end verdict line, and the `claude-hooks` adapter. See
+  [docs/RECORDER.md](docs/RECORDER.md).
 
 - The Action reports its sticky comment: outputs `comment-id` and
   `comment-action` (`created` or `updated`) when `comment` is true.
@@ -86,6 +118,18 @@
   rows now count as one command either way (they were counted twice before).
   The dashboard's readiness uses the same high-risk and blocked-attempt counts
   as the gate.
+
+### Fixed
+
+- A repository report after a commit, plain-text command pairing, `demo`
+  outside a checkout, and four gate and import defects found reviewing `main`
+  (#148, #149).
+- A clipped final response stored by v3.2.0 requires review instead of passing
+  (`final-response-completeness`), and re-imports keep their commit links.
+- The CLI keeps its exit status when a pipe reader stops early, including
+  on macOS when the closed reader is reported as `ENOTCONN` rather than
+  `EPIPE`.
+- Recorder appends that retry coordinate with existing spool locks (#163).
 
 ## v3.2.0 - 2026-11-02
 
