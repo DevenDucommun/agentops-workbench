@@ -479,6 +479,38 @@ describe("review 6063542874: every blocking case gets the expected verdict and c
     store.db.close();
   });
 
+  test("review 6065172184: general success needs a shell run whose outcome preceded the response", () => {
+    const optional = gates({ requireVerification: false });
+    const judge = (name: string, lines: Lines) => {
+      const { dir, path } = imported(name, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+      const store = openStore(join(dir, "agentops.db"));
+      const input = loadAdapterInput(path);
+      const { sessionId } = ingestTranscript(store, resolveAdapter(input).parse(input, optional), optional);
+      analyzeSession(store, sessionId, optional);
+      const gate = evaluateQualityGate(store, sessionId, optional, { gitChanges: [] });
+      const row = getDashboardSession(store, sessionId, optional)?.decision.evidence.find((r) => r.id === "final-success");
+      store.db.close();
+      const result: [string[], string | undefined] = [gate.checks.filter((c) => c.status === "failed").map((c) => c.id), row?.status];
+      return result;
+    };
+    const lint = { schemaVersion: V, type: "tool_call", toolName: "Bash", input: { cmd: "bun run lint" }, status: "inferred", provenance: "inferred" };
+    const blocked: [string[], string] = [["unsupported-final-claims"], "missing-evidence"];
+    // Tool identity: a completed non-shell lookup that only mentions a verifier.
+    const lookup = { schemaVersion: V, type: "tool_call", toolName: "reference.lookup", input: { cmd: "bun test" }, status: "completed", exitCode: 0 };
+    expect(judge("lookup.jsonl", [session("g-lookup"), lint, lookup, final("Implemented.")])).toEqual(blocked);
+    // Outcome timing: a Bash run recorded after the response.
+    expect(judge("late.jsonl", [session("g-late"), lint, final("Implemented."), shell("bun test", "completed", 0)])).toEqual(blocked);
+    // Outcome timing in a Claude stream: the request precedes the response, its result follows it.
+    const s = "stream-g";
+    expect(judge("late-stream.jsonl", [init(s), uses(s, [{ id: "x", command: "bun test" }]), ...done(s, "Implemented."), results(s, [{ id: "x", isError: false }])])).toEqual(blocked);
+    // Controls: an observed shell run before the response backs the claim on every path.
+    const verified: [string[], string] = [[], "verified"];
+    expect(judge("observed.jsonl", [session("g-ok"), lint, shell("bun test", "completed", 0), final("Implemented.")])).toEqual(verified);
+    expect(judge("early-stream.jsonl", [init(s), uses(s, [{ id: "x", command: "bun test" }]), results(s, [{ id: "x", isError: false }]), ...done(s, "Implemented.")])).toEqual(verified);
+    // A neutral response needs no verification, whatever ran.
+    expect(judge("neutral.jsonl", [session("g-neutral"), lint, lookup, final("Proceeding to the next file.")])[0]).toEqual([]);
+  });
+
   test("4: a citation shows the outcome as of the claim", () => {
     const s = "stream-r4";
     const render = (lines: Lines) => {

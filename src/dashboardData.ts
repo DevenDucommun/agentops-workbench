@@ -1,4 +1,4 @@
-import { claimsFinalSuccess, countBlockedAttempts, evaluateEvidenceClaims, gateHighRiskCount, finalClaimTexts, isObservedVerification } from "./analyzer";
+import { claimsFinalSuccess, countBlockedAttempts, evaluateEvidenceClaims, gateHighRiskCount, finalClaimTexts, generalSuccessVerification, isObservedVerification } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
 import { requiredCommandChecks } from "./gate";
 import { type ClaimsLedger, commandOutcome, hasRecordedOutcome, evidenceClaimRules, getClaimsLedger, type LedgerClaim } from "./ledger";
@@ -462,7 +462,7 @@ function buildDashboardDecision(
 ): DashboardDecision {
   const finalEvent = [...events].reverse().find((event) => event.type === "final_response");
   const finalTexts = finalEvent ? finalClaimTexts(finalEvent) : [];
-  const evidence = buildEvidenceRows(finalTexts, commands.filter(dashboardEvidenceCandidate), risks, verification, ledger, events);
+  const evidence = buildEvidenceRows(finalTexts, commands.filter(dashboardEvidenceCandidate), risks, verification, ledger, events, config);
   // The same counts the quality gate uses, so the dashboard and `agentops check` agree.
   const highRiskCount = gateHighRiskCount(commands, risks, config);
   const blockedAttempts = countBlockedAttempts(commands, config);
@@ -552,7 +552,8 @@ function buildEvidenceRows(
   risks: RiskFlagRecord[],
   verification: CommandRecord[],
   ledger: ClaimsLedger,
-  events: StoredEvent[]
+  events: StoredEvent[],
+  config: AgentOpsConfig
 ): DashboardEvidenceRow[] {
   const newestFirst = [...commands].reverse();
   const commandStrings = newestFirst.map((command) => command.command);
@@ -601,13 +602,16 @@ function buildEvidenceRows(
       if (source) return [...rows, { ...source, id: "final-success", label: "Final success" }];
     }
   }
+  // The general success check's own evidence boundary: an observed shell run
+  // whose outcome preceded the final response, as `agentops check` applies it.
+  const successVerification = generalSuccessVerification(ledger, verification, config);
   rows.push(
     toEvidenceRow({
       id: "final-success",
       label: "Final success",
       claimed: finalSuccessClaimed,
-      evidenceFound: verification.length > 0,
-      command: verification.at(-1) ?? null,
+      evidenceFound: successVerification.length > 0,
+      command: successVerification.at(-1) ?? null,
       risk: successRisk
     })
   );

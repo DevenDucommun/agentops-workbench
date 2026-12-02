@@ -63,6 +63,13 @@ export type ClaimsLedger = {
   finalEventId: string | null;
   claims: LedgerClaim[];
   evidenceLimitation?: string;
+  /**
+   * Runs that can back the final response at all: observed, shell executions,
+   * with their own outcome recorded before it, in outcome order. A general
+   * success claim draws its verification from these, under the same rules as
+   * a specific claim (evidence trust model, rules 1 and 4).
+   */
+  eligibleRuns?: CommandRecord[];
 };
 
 /**
@@ -466,6 +473,7 @@ export function buildClaimsLedger(input: LedgerInput): ClaimsLedger {
     outcome,
     tier: command.evidenceTier ?? "observed"
   });
+  ledger.eligibleRuns = ordered.filter((command) => isObserved(command) && fromShell(command));
 
   // Claims are read from the full final response and the summary together.
   const text = [...new Set([finalEvent.text, finalEvent.summary ?? ""])].join(" ");

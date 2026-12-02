@@ -217,7 +217,7 @@ function generalSuccessClaimFlag(
   config: AgentOpsConfig
 ): RiskFlag | null {
   if (ledger.claims.some((claim) => claim.verdict !== "supported")) return null;
-  if (commands.some((command) => isObservedVerification(command, config))) return null;
+  if (generalSuccessVerification(ledger, commands, config).length > 0) return null;
   if (!claimsSuccess(finalClaimTexts(finalEvent))) return null;
   return {
     eventId: finalEvent.id,
@@ -228,6 +228,19 @@ function generalSuccessClaimFlag(
 }
 
 export const GENERAL_SUCCESS_CATEGORY = "unsupported-success-claim";
+
+/**
+ * The verification that can back a general success claim: an observed
+ * verification run that was a shell execution and recorded its outcome before
+ * the final response, the same boundary the ledger applies to specific claims.
+ * A non-shell tool call that mentions a verifier, or a result recorded after
+ * the response, never counts. Without a final response (no ledger runs), the
+ * session-wide observed rule applies.
+ */
+export function generalSuccessVerification(ledger: ClaimsLedger, commands: readonly CommandRecord[], config: AgentOpsConfig): CommandRecord[] {
+  const candidates = ledger.eligibleRuns ?? (ledger.finalEventRowId === null ? commands : []);
+  return candidates.filter((command) => isObservedVerification(command, config));
+}
 
 /**
  * The general success check as of now, under the given config: the gate
