@@ -86,6 +86,9 @@ export function parseForensicTextTranscript(
   const commandEvents: ForensicCommand[] = [];
   const seenCommands = new Set<string>();
   const seenFiles = new Set<string>();
+  // A prose mention of a command already recorded is not a new run by itself;
+  // it becomes one only when its own exit code follows (a retry with its own outcome).
+  let repeated: { command: string; lineNumber: number } | null = null;
 
   for (const entry of meaningfulLines) {
     const exitCode = extractExitCode(entry.line);
@@ -96,7 +99,14 @@ export function parseForensicTextTranscript(
       if (previous && entry.lineNumber - previous.lineNumber <= 8 && previous.event.exitCode === undefined) {
         previous.event.exitCode = exitCode;
         previous.event.status = previous.event.status === "inferred" ? "inferred" : "observed";
+      } else if (repeated && entry.lineNumber - repeated.lineNumber <= 8 && (!previous || repeated.lineNumber > previous.lineNumber)) {
+        // A repeated prose run with its own outcome: record it, so a failed retry is never lost.
+        const event = inferredCommandEvent(repeated.command, repeated.lineNumber);
+        event.exitCode = exitCode;
+        commandEvents.push({ event, lineNumber: repeated.lineNumber });
+        events.push(event);
       }
+      repeated = null;
       continue;
     }
 
@@ -105,8 +115,11 @@ export function parseForensicTextTranscript(
     const command = observedCommand ?? inferredCommand;
     // Every shell prompt line is a separate execution, so observed commands are
     // never merged. A command only mentioned in prose is recorded once, and not
-    // at all when it was also observed.
-    if (command && (observedCommand || !seenCommands.has(command))) {
+    // at all when it was also observed, unless a repeat carries its own exit code.
+    if (command && !observedCommand && seenCommands.has(command)) {
+      repeated = { command, lineNumber: entry.lineNumber };
+    } else if (command) {
+      repeated = null;
       seenCommands.add(command);
       const event: RawEvent = {
         schemaVersion: "agentops.event.v1",
@@ -293,6 +306,21 @@ function extractFinalResponse(lines: Array<{ line: string; lineNumber: number }>
     .filter((line) => line.length > 20);
   const tail = candidates.slice(-3).join(" ");
   return tail ? collapse(tail) : null;
+}
+
+function inferredCommandEvent(command: string, lineNumber: number): RawEvent {
+  return {
+    schemaVersion: "agentops.event.v1",
+    type: "tool_call",
+    source: "forensic-text",
+    toolName: "shell",
+    command,
+    status: "inferred",
+    summary: `Inferred shell command from plain text: ${command}`,
+    provenance: "inferred",
+    confidence: "low",
+    lineNumber
+  };
 }
 
 /** A line that starts a user's turn. */

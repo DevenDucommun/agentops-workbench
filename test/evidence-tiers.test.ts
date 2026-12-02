@@ -535,6 +535,18 @@ describe("review 6063542874: every blocking case gets the expected verdict and c
     expect(prerequisites("bash.jsonl", [session("p-bash"), lint, call("Bash"), neutral])).toEqual([[], 1]);
   });
 
+  test("review 6142950604: a failed prose retry is kept and contradicts the claim", () => {
+    const optIn = gates({ requireVerification: false, allowUnverifiedClaims: true });
+    const retry = text(["Ran bun test", "exit code 0", "Ran bun test", "exit code 1", "Final: Tests passed."], optIn);
+    expect(retry.commands.map((c) => c.exitCode)).toEqual([0, 1]);
+    expect([retry.claim?.verdict, retry.claim?.cited?.exitCode, retry.gate.status]).toEqual(["contradicted", 1, "failed"]);
+    // Controls: a single passing prose run stays Unverified (allowed by the opt-in),
+    // and a repeated mention with no outcome of its own adds no run.
+    expect(text(["Ran bun test", "exit code 0", "Final: Tests passed."], optIn).gate.status).toBe("passed");
+    const narrated = text(["Ran bun test", "exit code 0", "As noted, bun test is the suite.", "Final: Tests passed."], optIn);
+    expect(narrated.commands).toHaveLength(1);
+  });
+
   test("review 6142886961: an unmarked user turn is never taken as the agent's response", () => {
     const optional = gates({ requireVerification: false });
     const status = (speaker: string) => text(["$ git status", `${speaker}: _Implemented_ this elsewhere yesterday.`], optional).gate.status;
