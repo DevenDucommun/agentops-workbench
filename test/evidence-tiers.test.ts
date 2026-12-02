@@ -577,6 +577,8 @@ describe("review 6063542874: every blocking case gets the expected verdict and c
     // has one, one past the attribution window): the opt-in itself is refused.
     for (const lines of [
       ["Ran bun test", "exit code 0", "exit code 1"],
+      // Review 6143907879: a later exit code on the same line counts too.
+      ["Ran bun test", "First run: exit code 0. Retry: exit code 1."],
       ["Ran bun test", "exit code 0", ...Array.from({ length: 9 }, (_, i) => `note ${i}`), "exit code 2"]
     ]) {
       expect(blocked(lines)).toEqual(["failed", "failed"]);
@@ -584,6 +586,7 @@ describe("review 6063542874: every blocking case gets the expected verdict and c
     // Control: the same transcripts with only zero exit codes pass under the opt-in.
     expect(blocked(["Ran bun test", "exit code 0", "Ran bun test", "The case shells out to `git status` (exit code 0)."])).toEqual(["passed", "passed"]);
     expect(blocked(["Ran bun test", "exit code 0", "exit code 0"])).toEqual(["passed", "passed"]);
+    expect(blocked(["Ran bun test", "First run: exit code 0. Retry: exit code 0."])).toEqual(["passed", "passed"]);
     // A store without the importer's exit-code count is refused, not trusted.
     const dir = mkdtempSync(join(tmpdir(), "agentops-tiers-"));
     writeFileSync(join(dir, "transcript.txt"), "Ran bun test\nexit code 0\nFinal: Tests passed.\n");

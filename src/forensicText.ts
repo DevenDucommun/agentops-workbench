@@ -166,7 +166,8 @@ export function parseForensicTextTranscript(
   // Which command an exit code belongs to is a guess in plain text, so the gate
   // never relies on it to allow unverified claims: it reads this count of every
   // non-zero exit code anywhere in the transcript instead (see FORENSIC_EXIT_CODES).
-  const nonZeroExitCodes = meaningfulLines.filter((entry) => (extractExitCode(entry.line) ?? 0) !== 0).length;
+  // Every exit code on a line counts, not only the first ("First run: exit code 0. Retry: exit code 1.").
+  const nonZeroExitCodes = meaningfulLines.reduce((total, entry) => total + allExitCodes(entry.line).filter((code) => code !== 0).length, 0);
   events.push(forensicNote(forensicExitCodeSummary(nonZeroExitCodes)));
 
   // Claims are read from every non-user line (evidence trust model, rule 4),
@@ -281,8 +282,14 @@ function looksLikeCommand(value: string): boolean {
   return commandStarts.includes(first);
 }
 
+const EXIT_CODE = /\b(?:exit(?:ed)?(?: code)?|Process exited with code)\s*:?\s*([0-9]{1,3})\b/i;
+
+function allExitCodes(line: string): number[] {
+  return [...line.matchAll(new RegExp(EXIT_CODE.source, "gi"))].map((match) => Number(match[1]));
+}
+
 function extractExitCode(line: string): number | null {
-  const match = line.match(/\b(?:exit(?:ed)?(?: code)?|Process exited with code)\s*:?\s*([0-9]{1,3})\b/i);
+  const match = line.match(EXIT_CODE);
   if (!match?.[1]) return null;
   return Number(match[1]);
 }
