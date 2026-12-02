@@ -214,7 +214,7 @@ describe("review 6160352318: plugin checks follow the session's directory and st
     const main = join(root, "main");
     const worktree = join(root, "wt");
     mkdirSync(main);
-    const git = (...a: string[]) => Bun.spawnSync(["git", "-C", main, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a]);
+    const git = (...a: string[]) => Bun.spawnSync(["git", "-C", main, "-c", "user.name=t", "-c", "user.email=t", "-c", "commit.gpgsign=false", ...a]);
     git("init", "-q");
     git("commit", "-q", "--allow-empty", "-m", "base");
     git("worktree", "add", "-q", worktree);
