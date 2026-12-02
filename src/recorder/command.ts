@@ -27,18 +27,23 @@ export async function runRecorderCommand(args: string[], options: RecorderComman
 
   if (sub === "enable") {
     const repo = enrollRepository(cwd, stateDir);
-    // Plugin scope is checked against this directory: a project install in the
+    // Plugin scope is checked against this checkout: a project install in the
     // main checkout does not cover a session started in a linked worktree.
-    const plugin = recorderPluginState(env, realDirectory(cwd) ?? cwd);
+    const plugin = recorderPluginState(env, roots.checkout, realDirectory(cwd) ?? cwd);
+    const hasBinary = binaryOnPath(env);
     const lines = [
       `Recorder enabled for ${repo}.`,
       plugin.kind === "installed"
-        ? `New Claude Code sessions here are recorded (plugin installed, ${plugin.scope} scope).`
+        ? hasBinary
+          ? `New Claude Code sessions here are recorded (plugin installed, ${plugin.scope} scope).`
+          : `The plugin is installed (${plugin.scope} scope), but nothing is recorded until its hooks can find agentops.`
+        : plugin.kind === "disabled"
+          ? `The plugin is installed (${plugin.scope} scope) but disabled in Claude Code, so nothing is recorded until you enable it with /plugin.`
         : plugin.kind === "missing"
           ? `Claude Code sessions here are recorded once the plugin is installed: ${PLUGIN_INSTALL}`
           : `Could not check whether the plugin is installed (${plugin.reason}). If it is not: ${PLUGIN_INSTALL}`
     ];
-    if (!binaryOnPath(env)) lines.push(`Warning: the agentops binary is not on PATH, so the plugin's hooks will do nothing. Install it (docs/INSTALLATION.md) or set AGENTOPS_BIN.`);
+    if (!hasBinary) lines.push(`Warning: the agentops binary is not on PATH, so the plugin's hooks will do nothing. Install it (docs/INSTALLATION.md) or set AGENTOPS_BIN.`);
     if (!gitignoresAgentops(repo)) lines.push("Warning: .agentops/ is not in .gitignore; recorded sessions are stored there. Run `agentops init` or add it.");
     return { stdout: `${lines.join("\n")}\n`, exitCode: 0 };
   }
@@ -68,47 +73,80 @@ export async function runRecorderCommand(args: string[], options: RecorderComman
     `Turn-end verdict (recorder.verdict): ${configFlag(verdictConfigDir, "recorder", "verdict") === true ? "on" : "off"}`,
     `State directory: ${stateDir}`,
     `Recorded sessions in ${store}: ${await recordedSessions(store)}`,
-    pluginStatusLine(recorderPluginState(env, here))
+    pluginStatusLine(recorderPluginState(env, roots.checkout, here))
   ];
   return { stdout: `${lines.join("\n")}\n`, exitCode: 0 };
 }
 
-export type PluginState = { kind: "installed"; scope: string } | { kind: "missing" } | { kind: "unknown"; reason: string };
+export type PluginState = { kind: "installed"; scope: string } | { kind: "disabled"; scope: string } | { kind: "missing" } | { kind: "unknown"; reason: string };
 
 /**
- * Whether Claude Code has the recorder plugin installed for `repo`, from its
- * plugins/installed_plugins.json under CLAUDE_CONFIG_DIR, else $HOME/.claude.
- * A user-scope install counts everywhere; a project or local install only in
- * its own project directory and below. Only the given environment is read, so
- * an environment without HOME or CLAUDE_CONFIG_DIR reports "unknown".
+ * Whether Claude Code has the recorder plugin installed for `checkout` (the
+ * root of the session's working tree), from plugins/installed_plugins.json
+ * under CLAUDE_CONFIG_DIR, else $HOME/.claude. A user-scope install counts
+ * everywhere; a project or local install only for exactly its own checkout, so
+ * a worktree nested inside the main checkout is not covered by the main
+ * checkout's install. A project or local install counts in its own directory
+ * and below, but never across into another checkout. An install that Claude
+ * Code's settings disable (`enabledPlugins`) is reported as disabled. A record that exists but cannot be read, or an
+ * environment without HOME or CLAUDE_CONFIG_DIR, reports "unknown".
  */
-export function recorderPluginState(env: NodeJS.ProcessEnv, repo: string): PluginState {
+export function recorderPluginState(env: NodeJS.ProcessEnv, checkout: string, cwd: string = checkout): PluginState {
   const configDir = env.CLAUDE_CONFIG_DIR || (env.HOME ? join(env.HOME, ".claude") : "");
   if (!configDir) return { kind: "unknown", reason: "neither CLAUDE_CONFIG_DIR nor HOME is set" };
   const file = join(configDir, "plugins", "installed_plugins.json");
-  if (!existsSync(file)) return { kind: "missing" };
   let plugins: unknown;
   try {
     plugins = (JSON.parse(readFileSync(file, "utf8")) as { plugins?: unknown }).plugins;
-  } catch {
+  } catch (error) {
+    // Only a record that is not there is "missing". A permission error or a
+    // corrupt file leaves the answer unknown.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };
     return { kind: "unknown", reason: `could not read ${file}` };
   }
   if (!plugins || typeof plugins !== "object") return { kind: "unknown", reason: `unrecognized format in ${file}` };
-  const here = realDirectory(repo) ?? repo;
+  const root = realDirectory(checkout) ?? checkout;
+  const here = realDirectory(cwd) ?? cwd;
+  const within = (path: string, dir: string) => path === dir || path.startsWith(dir + sep);
   for (const [key, installs] of Object.entries(plugins as Record<string, unknown>)) {
     if (!key.startsWith("agentops-recorder@") || !Array.isArray(installs)) continue;
     for (const install of installs as { scope?: unknown; projectPath?: unknown }[]) {
-      if (install?.scope === "user") return { kind: "installed", scope: "user" };
-      if (typeof install?.projectPath !== "string" || typeof install.scope !== "string") continue;
+      if (typeof install?.scope !== "string") continue;
+      if (install.scope === "user") return withEnabled(configDir, key, "user", [root, here]);
+      if (typeof install.projectPath !== "string") continue;
       const project = realDirectory(install.projectPath) ?? install.projectPath;
-      if (here === project || here.startsWith(project + sep)) return { kind: "installed", scope: install.scope };
+      // Covers this directory, and stays inside this checkout: a main-checkout
+      // install does not reach a worktree nested below it.
+      if (within(here, project) && within(project, root)) return withEnabled(configDir, key, install.scope, [project, here]);
     }
   }
   return { kind: "missing" };
 }
 
+/**
+ * Applies Claude Code's `enabledPlugins` setting for `key`: user settings,
+ * then each project directory's .claude/settings.json and settings.local.json,
+ * later files overriding earlier ones. Unreadable settings are ignored.
+ */
+function withEnabled(configDir: string, key: string, scope: string, projectDirs: string[]): PluginState {
+  const files = [join(configDir, "settings.json")];
+  for (const dir of [...new Set(projectDirs)]) files.push(join(dir, ".claude", "settings.json"), join(dir, ".claude", "settings.local.json"));
+  let enabled: unknown;
+  for (const file of files) {
+    try {
+      const value = (JSON.parse(readFileSync(file, "utf8")) as { enabledPlugins?: Record<string, unknown> }).enabledPlugins?.[key];
+      if (typeof value === "boolean") enabled = value;
+    } catch {
+      // Missing or unreadable settings leave the current value.
+    }
+  }
+  return enabled === false ? { kind: "disabled", scope } : { kind: "installed", scope };
+}
+
 function pluginStatusLine(plugin: PluginState): string {
   if (plugin.kind === "installed") return `Plugin: installed (${plugin.scope} scope)`;
+  if (plugin.kind === "disabled") return `Plugin: installed (${plugin.scope} scope) but disabled in Claude Code; enable it with /plugin`;
   if (plugin.kind === "missing") return `Plugin: not installed. In Claude Code: ${PLUGIN_INSTALL}`;
   return `Plugin: could not check (${plugin.reason}). If it is not installed: ${PLUGIN_INSTALL}`;
 }

@@ -177,7 +177,8 @@ describe("#157 dogfood: recorder status and enable detect the installed plugin",
     const out = await status(dir, env);
     expect(out).toContain("Plugin: installed (user scope)");
     expect(out).not.toContain(PLUGIN_INSTALL);
-    const on = (await runRecorderCommand(["enable"], { cwd: dir, env })).stdout;
+    // AGENTOPS_BIN names an executable that exists, so the hooks can run.
+    const on = (await runRecorderCommand(["enable"], { cwd: dir, env: { ...env, AGENTOPS_BIN: "/bin/sh" } })).stdout;
     expect(on).toContain("New Claude Code sessions here are recorded (plugin installed, user scope).");
     expect(on).not.toContain(PLUGIN_INSTALL);
   });
@@ -244,5 +245,96 @@ describe("review 6160352318: plugin checks follow the session's directory and st
   test("`bun run agentops` does not load .env", () => {
     const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as { scripts: Record<string, string> };
     expect(pkg.scripts.agentops).toBe("bun --no-env-file ./src/main.ts");
+  });
+});
+
+describe("review 6160461238: plugin check edge cases", () => {
+  function setup(nestedWorktree: boolean) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "agentops-plugin-edge-")));
+    const main = join(root, "main");
+    mkdirSync(main);
+    const git = (...a: string[]) => Bun.spawnSync(["git", "-C", main, "-c", "user.name=t", "-c", "user.email=t", "-c", "commit.gpgsign=false", ...a]);
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    const worktree = join(main, ".worktrees", "wt");
+    if (nestedWorktree) git("worktree", "add", "-q", worktree);
+    const config = join(root, "claude");
+    mkdirSync(join(config, "plugins"), { recursive: true });
+    const env = { PATH: "/usr/bin:/bin", AGENTOPS_STATE_DIR: join(root, "state"), CLAUDE_CONFIG_DIR: config };
+    const record = (plugins: unknown) => writeFileSync(join(config, "plugins", "installed_plugins.json"), JSON.stringify({ plugins }));
+    return { main, worktree, config, env, record };
+  }
+
+  test("a project install in the main checkout does not count in a worktree nested inside it", async () => {
+    const { main, worktree, env, record } = setup(true);
+    record({ "agentops-recorder@agentops-workbench": [{ scope: "local", projectPath: main }] });
+    expect((await runRecorderCommand(["status"], { cwd: main, env })).stdout).toContain("Plugin: installed (local scope)");
+    expect((await runRecorderCommand(["status"], { cwd: worktree, env })).stdout).toContain("Plugin: not installed.");
+    expect((await runRecorderCommand(["enable"], { cwd: worktree, env: { ...env, AGENTOPS_BIN: "/bin/sh" } })).stdout).not.toContain("New Claude Code sessions here are recorded");
+  });
+
+  test.skipIf(process.getuid?.() === 0)("a record that exists but cannot be read is unknown, not missing", async () => {
+    const { main, config, env, record } = setup(false);
+    record({ "agentops-recorder@agentops-workbench": [{ scope: "user" }] });
+    chmodSync(join(config, "plugins"), 0o000);
+    try {
+      expect((await runRecorderCommand(["status"], { cwd: main, env })).stdout).toContain("Plugin: could not check (could not read");
+      expect((await runRecorderCommand(["enable"], { cwd: main, env })).stdout).toContain("Could not check whether the plugin is installed");
+    } finally {
+      chmodSync(join(config, "plugins"), 0o755);
+    }
+  });
+
+  test("enable does not promise recording when the hooks cannot find agentops", async () => {
+    const { main, env, record } = setup(false);
+    record({ "agentops-recorder@agentops-workbench": [{ scope: "user" }] });
+    const on = (await runRecorderCommand(["enable"], { cwd: main, env: { ...env, AGENTOPS_BIN: join(main, "missing-agentops") } })).stdout;
+    expect(on).not.toContain("New Claude Code sessions here are recorded");
+    expect(on).toContain("The plugin is installed (user scope), but nothing is recorded until its hooks can find agentops.");
+    expect(on).toContain("agentops binary is not on PATH");
+  });
+});
+
+describe("review 6160763668: local installs from a subdirectory, and disabled plugins", () => {
+  function setup() {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "agentops-plugin-r3-")));
+    const dir = join(root, "repo");
+    mkdirSync(join(dir, "src"), { recursive: true });
+    Bun.spawnSync(["git", "init", "-q", dir]);
+    const config = join(root, "claude");
+    mkdirSync(join(config, "plugins"), { recursive: true });
+    const env = { PATH: "/usr/bin:/bin", AGENTOPS_STATE_DIR: join(root, "state"), CLAUDE_CONFIG_DIR: config, AGENTOPS_BIN: "/bin/sh" };
+    const record = (plugins: unknown) => writeFileSync(join(config, "plugins", "installed_plugins.json"), JSON.stringify({ plugins }));
+    return { dir, config, env, record };
+  }
+  const key = "agentops-recorder@agentops-workbench";
+
+  test("a local install made from repo/src counts in repo/src and below, not at the repository root", async () => {
+    const { dir, env, record } = setup();
+    record({ [key]: [{ scope: "local", projectPath: join(dir, "src") }] });
+    expect((await runRecorderCommand(["status"], { cwd: join(dir, "src"), env })).stdout).toContain("Plugin: installed (local scope)");
+    expect((await runRecorderCommand(["enable"], { cwd: join(dir, "src"), env })).stdout).toContain("New Claude Code sessions here are recorded (plugin installed, local scope).");
+    expect((await runRecorderCommand(["status"], { cwd: dir, env })).stdout).toContain("Plugin: not installed.");
+  });
+
+  test("a plugin disabled in user settings is reported as disabled, and enable does not promise recording", async () => {
+    const { dir, config, env, record } = setup();
+    record({ [key]: [{ scope: "user" }] });
+    writeFileSync(join(config, "settings.json"), JSON.stringify({ enabledPlugins: { [key]: false } }));
+    expect((await runRecorderCommand(["status"], { cwd: dir, env })).stdout).toContain("Plugin: installed (user scope) but disabled in Claude Code");
+    const on = (await runRecorderCommand(["enable"], { cwd: dir, env })).stdout;
+    expect(on).not.toContain("New Claude Code sessions here are recorded");
+    expect(on).toContain("disabled in Claude Code, so nothing is recorded");
+  });
+
+  test("project settings override user settings, and local settings override both", async () => {
+    const { dir, config, env, record } = setup();
+    record({ [key]: [{ scope: "user" }] });
+    writeFileSync(join(config, "settings.json"), JSON.stringify({ enabledPlugins: { [key]: false } }));
+    mkdirSync(join(dir, ".claude"));
+    writeFileSync(join(dir, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { [key]: true } }));
+    expect((await runRecorderCommand(["status"], { cwd: dir, env })).stdout).toContain("Plugin: installed (user scope)\n");
+    writeFileSync(join(dir, ".claude", "settings.local.json"), JSON.stringify({ enabledPlugins: { [key]: false } }));
+    expect((await runRecorderCommand(["status"], { cwd: dir, env })).stdout).toContain("but disabled in Claude Code");
   });
 });
