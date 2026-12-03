@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.4.2
+
+- Claude Code test reruns using a trailing `2>&1` now cite the passing command. A later edit produces **Rerun needed** and points to the change.
+- Release acceptance covers plain and redirected Claude reruns under default and strict gate policies.
+
 ## v3.4.1
 
 - Recognize literal Codex verification commands and explicit skipped checks in final responses.
