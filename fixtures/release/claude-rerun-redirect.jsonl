@@ -1,0 +1,10 @@
+{"type":"system","session_id":"claude-rerun-redirect","uuid":"event-1","subtype":"init","model":"sample"}
+{"type":"assistant","session_id":"claude-rerun-redirect","uuid":"event-2","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-0","name":"Bash","input":{"command":"bun test 2>&1"}}]}}
+{"type":"user","session_id":"claude-rerun-redirect","uuid":"event-3","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-0","is_error":true,"content":"Exit code 1"}]}}
+{"type":"assistant","session_id":"claude-rerun-redirect","uuid":"event-4","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"Edit","input":{"file_path":"add.js","old_string":"a-b","new_string":"a+b"}}]}}
+{"type":"user","session_id":"claude-rerun-redirect","uuid":"event-5","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","is_error":false,"content":"ok"}]}}
+{"type":"assistant","session_id":"claude-rerun-redirect","uuid":"event-6","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-2","name":"Bash","input":{"command":"bun test 2>&1"}}]}}
+{"type":"user","session_id":"claude-rerun-redirect","uuid":"event-7","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-2","is_error":false,"content":"ok"}]}}
+{"type":"assistant","session_id":"claude-rerun-redirect","uuid":"event-8","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-3","name":"Edit","input":{"file_path":"add.js","old_string":"a+b","new_string":"a+b // sum"}}]}}
+{"type":"user","session_id":"claude-rerun-redirect","uuid":"event-9","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-3","is_error":false,"content":"ok"}]}}
+{"type":"result","session_id":"claude-rerun-redirect","uuid":"event-10","subtype":"success","is_error":false,"result":"Tests passed. I added a comment after the rerun."}
