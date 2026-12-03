@@ -129,7 +129,7 @@ agentops look
 agentops look sample-session
 ```
 
-For Codex sessions the summary counts commands with recorded results, observed
+For Codex sessions, both `agentops look` and `agentops save report` count commands with recorded results, observed
 verification runs, completed file edits (one per path in a patch), and distinct
 changed paths. A second edit to the same path increases only the edit count.
 The timeline keeps starts, completions and unfinished attempts. New imports

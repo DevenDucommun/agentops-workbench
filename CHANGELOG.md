@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.4.3
+
+- Codex inspection and saved Markdown reports count commands with results, verification runs, completed edits, and distinct changed paths. The timeline retains both start and completion events.
+- New imports count changed paths before redaction. When older data cannot distinguish paths, the summary shows `Unknown`. Re-audit the original capture to recover the count.
+
 ## v3.4.2
 
 - Claude Code test reruns using a trailing `2>&1` now cite the passing command. A later edit produces **Rerun needed** and points to the change.

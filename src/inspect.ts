@@ -1,8 +1,7 @@
-import { isVerificationCommand, sessionVerification } from "./analyzer";
-import { hasRecordedOutcome } from "./ledger";
+import { sessionActivity } from "./sessionActivity";
 import type { AgentOpsConfig } from "./config";
 import { defaultConfig } from "./config";
-import { getCommands, getEvents, getFileChanges, getRiskFlags, getSession, getUsageSummary, legacyCodexFileCounts, listSessions, type Store } from "./store";
+import { getCommands, getEvents, getFileChanges, getRiskFlags, getSession, getUsageSummary, listSessions, type Store } from "./store";
 import type { UsageSummary } from "./types";
 
 export function generateSessionList(store: Store, limit = 20): string {
@@ -49,20 +48,7 @@ export function generateSessionInspection(
   const files = getFileChanges(store, sessionId);
   const risks = getRiskFlags(store, sessionId);
   const usage = getUsageSummary(store, sessionId);
-  const codex = session.source_adapter === "codex-exec-jsonl";
-  let commandCount: [string, string] = ["Commands", String(commands.length)];
-  let fileCounts: Array<[string, string]> = [["Files Changed", String(files.length)]];
-  let verification: typeof commands;
-  if (codex) {
-    commandCount = ["Commands with Results", String(commands.filter(hasRecordedOutcome).length)];
-    const counts = session.codex_file_edits == null
-      ? legacyCodexFileCounts(store, sessionId)
-      : { edits: session.codex_file_edits, paths: session.codex_changed_paths };
-    fileCounts = [["File Edits", String(counts.edits ?? "Unknown")], ["Files Changed", String(counts.paths ?? "Unknown")]];
-    verification = sessionVerification(store, sessionId, commands, config);
-  } else {
-    verification = commands.filter(command => isVerificationCommand(command, config));
-  }
+  const { counts, verification } = sessionActivity(store, session, commands, files.length, config);
   const final = [...events].reverse().find((event) => event.type === "final_response");
 
   const sections = [
@@ -78,8 +64,7 @@ export function generateSessionInspection(
       ["Task", session.task ?? "Unknown"],
       ["Ingested", session.ingested_at],
       ["Events", String(events.length)],
-      commandCount,
-      ...fileCounts,
+      ...counts,
       ["Risk Flags", String(risks.length)],
       ["Verification Commands", String(verification.length)],
       ...usageRows(usage)

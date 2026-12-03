@@ -1,6 +1,7 @@
 import type { AgentOpsConfig } from "./config";
 import { defaultConfig } from "./config";
 import { isVerificationCommand } from "./analyzer";
+import { sessionActivity } from "./sessionActivity";
 import { evaluateQualityGate, formatGateGithub } from "./gate";
 import { type ClaimsLedger, commandOutcome, getClaimsLedger, hasRecordedOutcome, type LedgerEvidence } from "./ledger";
 import { getCommands, getEvents, getFileChanges, getRiskFlags, getSession, getUsageSummary, type Store } from "./store";
@@ -33,7 +34,7 @@ function renderMarkdownReport(store: Store, sessionId: string, config: AgentOpsC
   const files = getFileChanges(store, sessionId);
   const risks = getRiskFlags(store, sessionId);
   const usage = getUsageSummary(store, sessionId);
-  const verification = commands.filter((command) => isVerificationCommand(command, config));
+  const { counts, verification } = sessionActivity(store, session, commands, files.length, config);
   const final = [...events].reverse().find((event) => event.type === "final_response");
   const ledger = getClaimsLedger(store, sessionId, config);
   const citedEvents = new Set(ledger.claims.map(claim => claim.cited?.eventRowId));
@@ -51,8 +52,8 @@ function renderMarkdownReport(store: Store, sessionId: string, config: AgentOpsC
       ["Started", session.started_at ?? "Unknown"],
       ["Ended", session.ended_at ?? "Unknown"],
       ["Events", String(events.length)],
-      ["Commands", String(commands.length)],
-      ["Files Changed", String(files.length)],
+      ...counts,
+      ...(session.source_adapter === "codex-exec-jsonl" ? [["Verification Commands", String(verification.length)] as [string, string]] : []),
       ["Risk Flags", String(risks.length)]
     ]),
     ...(ledger.evidenceLimitation ? [ledger.evidenceLimitation] : []),
