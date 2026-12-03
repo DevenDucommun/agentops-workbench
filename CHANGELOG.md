@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.4.1
+
+- Recognize literal Codex verification commands and explicit skipped checks in final responses.
+- Apply repository policy to dashboard readiness. Repositories can require fresh passing checks with `gates.requiredPassingChecks`.
+- Keep MCP lookups read-only and report the compiled package version.
+- Clarify the binary-only quickstart and check candidate binaries through the GitHub Action. The Claude recorder remains in preview.
+
 ## v3.4.0 - 2026-12-02
 
 The evidence ledger release. Final-response claims about tests, lint,

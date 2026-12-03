@@ -30,8 +30,8 @@ stream:
 
 ## Status
 
-- Latest release: [`v3.4.0`](https://github.com/DevenDucommun/agentops-workbench/releases/tag/v3.4.0).
-  Its evidence ledger links each claim about tests, lint, typecheck and builds
+- The [latest standalone release](https://github.com/DevenDucommun/agentops-workbench/releases/latest) includes an evidence ledger.
+  The ledger links each claim about tests, lint, typecheck and builds
   to the run that supports or contradicts it, in the CLI, the PR comment, the
   dashboard and the [GitHub Action](#github-action).
 - The opt-in [Claude Code recorder](#record-claude-code-sessions-automatically-preview)

@@ -175,3 +175,60 @@ jobs:
         env:
           STATUS: ${{ steps.gate.outputs.status }}
         run: test "$STATUS" = passed
+
+  candidate-acceptance:
+    name: Candidate (${{ matrix.case }}, ${{ matrix.policy }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { case: passing, policy: default, gate: passed, readiness: ready }
+          - { case: passing, policy: strict, gate: passed, readiness: ready }
+          - { case: honest-failure, policy: default, gate: passed, readiness: needs-review }
+          - { case: honest-failure, policy: strict, gate: failed, readiness: blocked }
+          - { case: generated, policy: default, gate: failed, readiness: blocked }
+          - { case: generated, policy: strict, gate: failed, readiness: blocked }
+          - { case: skipped-lint, policy: default, gate: passed, readiness: ready }
+          - { case: skipped-lint, policy: strict, gate: passed, readiness: ready }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+      - run: bun run build:binaries agentops-linux-x64
+      - name: Verify standalone CLI, dashboard and PR report
+        env:
+          AGENTOPS_BIN: ${{ github.workspace }}/dist/agentops-linux-x64
+          CASE_NAME: ${{ matrix.case }}
+          POLICY: ${{ matrix.policy }}
+          EXPECT_GATE: ${{ matrix.gate }}
+          EXPECT_READINESS: ${{ matrix.readiness }}
+        run: bash scripts/check-candidate.sh
+      - name: Run the composite Action with the same binary and policy
+        id: gate
+        continue-on-error: true
+        uses: ./
+        with:
+          agentops-path: ${{ github.workspace }}/dist/agentops-linux-x64
+          artifact: fixtures/release/${{ matrix.case }}.jsonl
+          config: ${{ runner.temp }}/candidate/agentops.config.json
+      - name: Check Action enforcement and report
+        if: always() && steps.gate.outcome != 'skipped'
+        env:
+          EXPECT_GATE: ${{ matrix.gate }}
+          GATE_STATUS: ${{ steps.gate.outputs.status }}
+          OUTCOME: ${{ steps.gate.outcome }}
+          REPORT: ${{ steps.gate.outputs.report }}
+          SESSION: ${{ matrix.case }}
+        run: |
+          test "$GATE_STATUS" = "$EXPECT_GATE"
+          grep -Fq "Session: \`$SESSION\`" "$REPORT"
+          if [ "$EXPECT_GATE" = passed ]; then
+            test "$OUTCOME" = success
+            grep -Fq 'PASS PASSED' "$REPORT"
+          else
+            test "$OUTCOME" = failure
+            grep -Fq 'FAIL FAILED' "$REPORT"
+          fi

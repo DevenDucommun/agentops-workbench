@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Verify a matrix row in a clean consumer directory outside the checkout.
+set -euo pipefail
+fixture="$PWD/fixtures/release/$CASE_NAME.jsonl"
+mkdir "$RUNNER_TEMP/candidate"
+cd "$RUNNER_TEMP/candidate"
+"$AGENTOPS_BIN" init
+if [ "$POLICY" = strict ]; then
+  jq '.gates.requiredPassingChecks = ["test"]' agentops.config.json > strict.json
+  mv strict.json agentops.config.json
+fi
+"$AGENTOPS_BIN" audit "$fixture" --quiet
+rc=0
+"$AGENTOPS_BIN" check "$CASE_NAME" --format json > gate.json || rc=$?
+jq -e --arg status "$EXPECT_GATE" '.status == $status' gate.json
+"$AGENTOPS_BIN" save pr --session "$CASE_NAME" --out pr.md
+if [ "$EXPECT_GATE" = passed ]; then
+  test "$rc" = 0
+  grep -Fq 'PASS PASSED' pr.md
+else
+  test "$rc" = 1
+  grep -Fq 'FAIL FAILED' pr.md
+fi
+
+port="${CANDIDATE_PORT:-4927}"
+"$AGENTOPS_BIN" open --port "$port" > dashboard.log 2>&1 &
+server=$!
+trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+curl -fsS --retry 5 --retry-connrefused --retry-delay 1 "http://127.0.0.1:$port/api/sessions/$CASE_NAME" > session.json
+jq -e --arg id "$CASE_NAME" --arg status "$EXPECT_READINESS" \
+  '.session.id == $id and .decision.mergeReadiness.status == $status' session.json
