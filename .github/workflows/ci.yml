@@ -195,6 +195,10 @@ jobs:
           - { case: claude-rerun-plain, policy: strict, gate: failed, readiness: blocked }
           - { case: claude-rerun-redirect, policy: default, gate: failed, readiness: needs-review }
           - { case: claude-rerun-redirect, policy: strict, gate: failed, readiness: blocked }
+          - { case: codex-inspection-rerun, fixture: fixtures/codex-inspection-rerun.jsonl, policy: default, gate: failed, readiness: needs-review }
+          - { case: codex-inspection-rerun, fixture: fixtures/codex-inspection-rerun.jsonl, policy: strict, gate: failed, readiness: blocked }
+    env:
+      CANDIDATE_FIXTURE: ${{ matrix.fixture || format('fixtures/release/{0}.jsonl', matrix.case) }}
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -216,7 +220,7 @@ jobs:
         uses: ./
         with:
           agentops-path: ${{ github.workspace }}/dist/agentops-linux-x64
-          artifact: fixtures/release/${{ matrix.case }}.jsonl
+          artifact: ${{ env.CANDIDATE_FIXTURE }}
           config: ${{ runner.temp }}/candidate/agentops.config.json
       - name: Check Action enforcement and report
         if: always() && steps.gate.outcome != 'skipped'
@@ -229,6 +233,10 @@ jobs:
         run: |
           test "$GATE_STATUS" = "$EXPECT_GATE"
           grep -Fq "Session: \`$SESSION\`" "$REPORT"
+          if [ "$SESSION" = codex-inspection-rerun ]; then
+            grep -Eq '^\| test \| Rerun needed \| .*\(exit 0\), step 6\..*src/add\.js changed at step 8 ' "$REPORT"
+            grep -Fq '(exit 1), step 2' "$REPORT"
+          fi
           if [ "$EXPECT_GATE" = passed ]; then
             test "$OUTCOME" = success
             grep -Fq 'PASS PASSED' "$REPORT"
