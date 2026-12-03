@@ -66,6 +66,8 @@ export type ParsedTranscript = {
       sourceAdapter: string;
     };
   events: RawEvent[];
+  /** Aggregate computed before Codex paths are redacted. No path identity is persisted. */
+  codexFileCounts?: { edits: number; paths: number | null };
 };
 
 export type StoredEvent = {

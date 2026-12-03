@@ -129,6 +129,14 @@ agentops look
 agentops look sample-session
 ```
 
+For Codex sessions the summary counts commands with recorded results, observed
+verification runs, completed file edits (one per path in a patch), and distinct
+changed paths. A second edit to the same path increases only the edit count.
+The timeline keeps starts, completions and unfinished attempts. New imports
+count distinct paths before privacy redaction. Older stores show `Unknown`
+when they lack the outcomes or paths needed for an exact count. Re-audit the
+original capture to refresh those counts.
+
 Use `agentops look` (the `show` alias was removed in v2.0.0).
 
 ### `agentops check`
