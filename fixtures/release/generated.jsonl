@@ -1,0 +1,4 @@
+{"schemaVersion":"agentops.event.v1","type":"session","id":"generated"}
+{"schemaVersion":"agentops.event.v1","type":"file_edit","path":"dist/example.js","operation":"edit","linesAdded":1}
+{"schemaVersion":"agentops.event.v1","type":"command","command":"bun test","exitCode":0,"status":"completed"}
+{"schemaVersion":"agentops.event.v1","type":"final_response","content":"Tests passed."}

@@ -1,0 +1,3 @@
+{"schemaVersion":"agentops.event.v1","type":"session","id":"honest-failure"}
+{"schemaVersion":"agentops.event.v1","type":"command","command":"bun test","exitCode":1,"status":"failed"}
+{"schemaVersion":"agentops.event.v1","type":"final_response","content":"The test failed."}

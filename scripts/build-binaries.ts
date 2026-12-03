@@ -11,10 +11,16 @@ const targets = [
   { asset: "agentops-linux-arm64", target: "bun-linux-arm64" }
 ];
 
-rmSync("dist", { recursive: true, force: true });
+const [assetName, ...extra] = process.argv.slice(2);
+const selected = assetName ? targets.filter(({ asset }) => asset === assetName) : targets;
+if (extra.length || !selected.length) {
+  console.error(`Expected one of: ${targets.map(({ asset }) => asset).join(", ")}`);
+  process.exit(1);
+}
+if (!assetName) rmSync("dist", { recursive: true, force: true });
 mkdirSync("dist", { recursive: true });
 
-for (const { asset, target } of targets) {
+for (const { asset, target } of selected) {
   const outfile = `dist/${asset}`;
   const proc = Bun.spawnSync([
     "bun",
@@ -34,4 +40,4 @@ for (const { asset, target } of targets) {
   console.log(`built ${outfile}`);
 }
 
-console.log(`\nDone. ${targets.length} binaries in dist/.`);
+console.log(`\nDone. ${selected.length} binaries in dist/.`);

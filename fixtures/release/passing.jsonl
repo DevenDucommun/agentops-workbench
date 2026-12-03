@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"passing"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"type":"command_execution","id":"test-call","command":"/bin/zsh -lc 'bun test'","status":"in_progress"}}
+{"type":"item.completed","item":{"type":"command_execution","id":"test-call","command":"/bin/zsh -lc 'bun test'","exit_code":0,"aggregated_output":"1 pass, 0 fail","status":"completed"}}
+{"type":"item.completed","item":{"type":"agent_message","id":"final","text":"Tests passed."}}
+{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":12}}
