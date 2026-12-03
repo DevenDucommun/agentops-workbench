@@ -1313,3 +1313,22 @@ test("Codex literal login-shell evidence keeps its original citation", () => {
   expect(compound.reason).not.toContain("add this exact form");
   expect(evaluateEvidenceClaims("I did not run lint. Lint passed.", []).find(c => c.id === "lint")?.claimed).toBe(true);
 });
+
+test("Claude stream reruns accept one trailing stderr duplication and preserve the citation", () => {
+  function claim(command: string, sourceAdapter = "claude-code-stream-json") {
+    return buildClaimsLedger({
+      sessionId: "redirect", sourceAdapter,
+      commands: [{ id: 1, eventId: 1, command, status: "completed", exitCode: 0, output: null }],
+      finalEvent: { rowId: 2, eventId: null, text: "Tests passed." }, eventIds: new Map()
+    }).claims[0];
+  }
+  const redirected = "bun test 2>&1";
+  expect(claim(redirected)).toMatchObject({ verdict: "supported", cited: { command: redirected } });
+  expect(claim(redirected, "agentops-jsonl").verdict).toBe("unverified");
+  for (const command of [
+    "bun test2>&1", "bun test 2>&1 2>&1", "bun test 2>&1 | cat", "bun test || true 2>&1",
+    "bun test 2>file", "bun test 2>&2", "bun test one.test.ts 2>&1", "bun test --help 2>&1"
+  ]) {
+    expect(claim(command).verdict).not.toBe("supported");
+  }
+});

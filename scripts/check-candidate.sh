@@ -22,6 +22,16 @@ else
   grep -Fq 'FAIL FAILED' pr.md
 fi
 
+# Both rerun fixtures block on the post-test edit. A generic gate failure can hide
+# a regression that cites the first, failing command instead of the passing retry.
+case "$CASE_NAME" in
+  claude-rerun-plain|claude-rerun-redirect)
+    "$AGENTOPS_BIN" save report --session "$CASE_NAME" --out report.md
+    grep -Fq '| test | Rerun needed |' report.md
+    grep -Fq '(completed), [step 6](#event-step-6)' report.md
+    ;;
+esac
+
 port="${CANDIDATE_PORT:-4927}"
 "$AGENTOPS_BIN" open --port "$port" > dashboard.log 2>&1 &
 server=$!

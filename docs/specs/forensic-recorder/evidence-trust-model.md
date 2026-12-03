@@ -63,6 +63,9 @@ command whose outcome cannot be attributed is at most `unverified`.
   `;`, `&&`, `||`, `|`, `&`, `$(`, backticks or newlines) and it **is** one of
   the kind's configured commands (`bun test`, `npm run lint`, `tsc --noEmit`,
   …), word for word.
+- A Claude Code stream Bash invocation may append a single space-separated
+  `2>&1` to the configured command. This redirects stderr to stdout and
+  preserves the exit status. The citation keeps the original spelling.
 - Leading environment assignments are part of the command. `MAKEFLAGS=n make
   test` is a dry run that exits 0 without testing, so a run with an assignment
   that is not in the configured form is inferred.

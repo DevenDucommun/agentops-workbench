@@ -184,6 +184,13 @@ Evidence is asymmetric, so no rule can hide a failure:
   `--list` and `--collect-only` are refused, and `agentops check --config`
   reports them; they never match.
 
+For Claude Code stream captures, an observed Bash command such as `bun test 2>&1`
+can support the same claim as `bun test`. The ledger accepts a single trailing
+`2>&1` separated by spaces and keeps the recorded spelling in its citation.
+The gate and ledger apply this rule to previously imported sessions. To refresh
+the risk flags saved at import time and shown by `agentops look`, run
+`agentops audit <original-capture.jsonl> --quiet` again.
+
 A run counts only once its result is recorded before the final response: a
 still-running command, a Claude Code tool call without a `tool_result`, or a
 result recorded after the final response is not evidence. Runs are ordered by

@@ -191,6 +191,10 @@ jobs:
           - { case: generated, policy: strict, gate: failed, readiness: blocked }
           - { case: skipped-lint, policy: default, gate: passed, readiness: ready }
           - { case: skipped-lint, policy: strict, gate: passed, readiness: ready }
+          - { case: claude-rerun-plain, policy: default, gate: failed, readiness: needs-review }
+          - { case: claude-rerun-plain, policy: strict, gate: failed, readiness: blocked }
+          - { case: claude-rerun-redirect, policy: default, gate: failed, readiness: needs-review }
+          - { case: claude-rerun-redirect, policy: strict, gate: failed, readiness: blocked }
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
