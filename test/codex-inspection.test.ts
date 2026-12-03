@@ -25,14 +25,19 @@ function withCapture(input: string, check: (store: { db: Database; path: string 
 test("inspection counts the two completed runs and two edits while the ledger cites the rerun", () => {
   withCapture(fixture, (store, sid) => {
     const look = generateSessionInspection(store, sid);
+    const report = generateMarkdownReport(store, sid);
     for (const row of ["Commands with Results | 2", "Verification Commands | 2", "Files Changed | 1", "File Edits | 2", "Events | 9"]) {
       expect(look).toContain(`| ${row} |`);
+      expect(report).toContain(`| ${row} |`);
     }
     expect(look).toContain("5. **tool_call**");
     expect(look).toContain("6. **tool_call**");
     expect(look).toContain("7. **file_edit**");
     expect(look).toContain("8. **file_edit**");
-    const report = generateMarkdownReport(store, sid);
+    const evidence = report.split("## Tests And Verification Evidence")[1].split("## Claims Ledger")[0];
+    expect(evidence.match(/^- /gm)).toHaveLength(2);
+    expect(evidence).toContain("exit 0");
+    expect(evidence).toContain("exit 1");
     expect(report).toContain("| test | Rerun needed |");
     expect(report).toContain("[step 6](#event-step-6)");
     expect(report).toContain("changed at step 8");
@@ -62,6 +67,9 @@ test("inspection preserves distinct path counts through redaction and handles ol
     const legacy = generateSessionInspection(store, sid);
     expect(legacy).toContain("| Files Changed | Unknown |");
     expect(legacy).toContain("| File Edits | 2 |");
+    const legacyReport = generateMarkdownReport(store, sid);
+    expect(legacyReport).toContain("| Files Changed | Unknown |");
+    expect(legacyReport).toContain("| File Edits | 2 |");
     store.db.exec("ALTER TABLE file_changes DROP COLUMN status");
     expect(generateSessionInspection(store, sid)).toContain("| File Edits | Unknown |");
   });
