@@ -81,7 +81,8 @@ agentops recorder enable
 
 When a Claude Code session in that repository ends, it appears in
 `agentops sessions`, with no wrapper command. `agentops recorder status`
-reports which repositories are enabled and whether the plugin is installed.
+reports whether recording is enabled for the current repository and whether
+the plugin is installed.
 See the [recorder guide](docs/RECORDER.md).
 
 ## Review a run
@@ -209,7 +210,9 @@ AgentOps is local-first:
 
 - The database lives at `.agentops/agentops.db` (override with `AGENTOPS_DB`).
   `.agentops/`, local databases and env files are ignored by git.
-- Redaction runs before storage. Raw payloads are not stored; their hashes are.
+- By default, redaction runs before storage, raw payloads are not stored, and
+  their hashes are. These defaults (`storeRawPayload`, `hashRawPayload`) can be
+  changed in the [configuration](docs/CONFIGURATION.md).
 - `agentops run` writes raw captures under `.agentops/captures/`. Review them
   before publishing them or turning them into fixtures.
 - Forensic imports can contain shell prompts, local paths, secrets or account
