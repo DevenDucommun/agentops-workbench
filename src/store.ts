@@ -20,6 +20,7 @@ import { extractCommand, extractPath, finalResponseText, summarizeEvent } from "
 import type { AgentOpsConfig } from "./config";
 import { defaultConfig } from "./config";
 import { sha256 } from "./redaction";
+import { countCodexFileEdits } from "./codexFileCounts";
 import { hasRecordedOutcome } from "./ledger";
 
 export type Store = {
@@ -174,17 +175,19 @@ export function ingestTranscript(
   addColumnIfMissing(db, "file_changes", "status", "TEXT");
   addColumnIfMissing(db, "commands", "evidence_tier", "TEXT");
   addColumnIfMissing(db, "tool_calls", "evidence_tier", "TEXT");
+  addColumnIfMissing(db, "sessions", "codex_file_edits", "INTEGER");
+  addColumnIfMissing(db, "sessions", "codex_changed_paths", "INTEGER");
   const session = transcript.session;
   const usage = deriveUsageSummary(session.usage, transcript.events);
 
   const insertSession = db.query(`
     INSERT INTO sessions (
       id, source_path, schema_version, source_adapter, agent, model, repo, task, started_at, ended_at,
-      input_tokens, output_tokens, total_tokens, cost_amount, cost_currency, ingested_at
+      input_tokens, output_tokens, total_tokens, cost_amount, cost_currency, ingested_at, codex_file_edits, codex_changed_paths
     )
     VALUES (
       $id, $sourcePath, $schemaVersion, $sourceAdapter, $agent, $model, $repo, $task, $startedAt, $endedAt,
-      $inputTokens, $outputTokens, $totalTokens, $costAmount, $costCurrency, $ingestedAt
+      $inputTokens, $outputTokens, $totalTokens, $costAmount, $costCurrency, $ingestedAt, $codexFileEdits, $codexChangedPaths
     )
   `);
   const insertEvent = db.query(`
@@ -239,6 +242,8 @@ export function ingestTranscript(
       $totalTokens: usage.totalTokens,
       $costAmount: usage.costAmount,
       $costCurrency: usage.costCurrency,
+      $codexFileEdits: transcript.codexFileCounts?.edits ?? null,
+      $codexChangedPaths: transcript.codexFileCounts?.paths ?? null,
       $ingestedAt: new Date().toISOString()
     });
 
@@ -345,6 +350,8 @@ export function getSession(store: Store, sessionId: string) {
         cost_amount: number | null;
         cost_currency: string | null;
         ingested_at: string;
+        codex_file_edits?: number | null;
+        codex_changed_paths?: number | null;
       }
     | null;
 }
@@ -496,6 +503,18 @@ export function getFileChanges(store: Store, sessionId: string): FileChangeRecor
       "SELECT id, event_id as eventId, path, operation, lines_added as linesAdded, lines_removed as linesRemoved FROM file_changes WHERE session_id = $sessionId ORDER BY path"
     )
     .all({ $sessionId: sessionId }) as FileChangeRecord[];
+}
+
+/** Older Codex imports have no pre-redaction counts. Recover only what the stored events establish. */
+export function legacyCodexFileCounts(store: Store, sessionId: string) {
+  const status = hasColumn(store.db, "file_changes", "status") ? "f.status" : "NULL";
+  const rows = store.db.query(`
+    SELECT f.path, ${status} AS status FROM events e
+    LEFT JOIN file_changes f ON f.event_id = e.id AND f.session_id = e.session_id
+    WHERE e.session_id = ? AND e.type = 'file_edit'
+  `).all(sessionId) as Array<{ path: string | null; status: string | null }>;
+  if (rows.some(row => row.status === null)) return { edits: null, paths: null };
+  return countCodexFileEdits(rows);
 }
 
 /** Older imports may have captured an edit outcome only on the tool call. */

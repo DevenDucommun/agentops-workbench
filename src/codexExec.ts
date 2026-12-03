@@ -1,3 +1,4 @@
+import { countCodexFileEdits } from "./codexFileCounts";
 import { resolve } from "node:path";
 import type { AgentOpsConfig } from "./config";
 import { defaultConfig } from "./config";
@@ -81,11 +82,14 @@ export function parseCodexExecJsonl(sourcePath: string, input: string, config: A
     sourceAdapter: "codex-exec-jsonl"
   };
 
+  const codexFileCounts = countCodexFileEdits(events.filter(event => event.type === "file_edit"));
+
   if (!config.privacy.redactBeforeStore) {
-    return { session, events };
+    return { session, events, codexFileCounts };
   }
 
   return {
+    codexFileCounts,
     session: redactValue(session),
     events: events.map((event) => redactValue(event))
   };
