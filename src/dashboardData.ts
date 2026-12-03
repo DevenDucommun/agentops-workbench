@@ -1,12 +1,9 @@
-import { claimsFinalSuccess, countBlockedAttempts, evaluateEvidenceClaims, gateHighRiskCount, finalClaimTexts, generalSuccessVerification, sessionVerification } from "./analyzer";
+import { claimsFinalSuccess, evaluateEvidenceClaims, gateHighRiskCount, finalClaimTexts, generalSuccessVerification } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
-import { requiredCommandChecks } from "./gate";
-import { type ClaimsLedger, commandOutcome, hasRecordedOutcome, evidenceClaimRules, getClaimsLedger, type LedgerClaim } from "./ledger";
+import { evaluateSessionChecks, readGateEvidence, type GateCheck } from "./gate";
+import { type ClaimsLedger, commandOutcome, hasRecordedOutcome, evidenceClaimRules, type LedgerClaim } from "./ledger";
 import {
-  getCommands,
   getEvents,
-  getFileChanges,
-  getRiskFlags,
   getSession,
   getToolCalls,
   getUsageSummary,
@@ -306,13 +303,11 @@ function readDashboardSession(store: Store, sessionId: string, config: AgentOpsC
   const session = getSession(store, sessionId);
   if (!session) return null;
 
-  const commands = getCommands(store, sessionId);
+  const evidence = readGateEvidence(store, sessionId, config);
+  const { commands, risks, files, verification, ledger } = evidence;
   const events = getEvents(store, sessionId);
-  const risks = getRiskFlags(store, sessionId);
-  const files = getFileChanges(store, sessionId);
-  // The gate's eligibility rule, so readiness and named requirements agree with `agentops check`.
-  const verification = sessionVerification(store, sessionId, commands, config);
-  const decision = buildDashboardDecision(events, commands, risks, verification, getClaimsLedger(store, sessionId, config), config);
+  const policyChecks = evaluateSessionChecks(store, session, evidence, config);
+  const decision = buildDashboardDecision(events, commands, risks, verification, ledger, config, policyChecks);
   return {
     session: toDashboardSessionRecord(session),
     evidenceQuality: buildEvidenceQuality(session.source_adapter, commands, files, risks),
@@ -460,14 +455,14 @@ function buildDashboardDecision(
   risks: RiskFlagRecord[],
   verification: CommandRecord[],
   ledger: ClaimsLedger,
-  config: AgentOpsConfig
+  config: AgentOpsConfig,
+  policyChecks: GateCheck[]
 ): DashboardDecision {
   const finalEvent = [...events].reverse().find((event) => event.type === "final_response");
   const finalTexts = finalEvent ? finalClaimTexts(finalEvent) : [];
   const evidence = buildEvidenceRows(finalTexts, commands.filter(dashboardEvidenceCandidate), risks, verification, ledger, events, config);
   // The same counts the quality gate uses, so the dashboard and `agentops check` agree.
   const highRiskCount = gateHighRiskCount(commands, risks, config);
-  const blockedAttempts = countBlockedAttempts(commands, config);
   const mediumRiskCount = risks.filter((risk) => risk.severity === "medium").length;
   // A final-success summary that mirrors a ledger row is not another check.
   const checks = evidence.filter(row => row.id !== "final-success" || !row.claimed || ledger.claims.length === 0);
@@ -481,15 +476,12 @@ function buildDashboardDecision(
     status = "blocked";
     reasons.push(`${highRiskCount} high-severity risk${highRiskCount === 1 ? "" : "s"} detected.`);
   }
-  if (blockedAttempts > config.gates.maxBlockedAttempts) {
-    status = "blocked";
-    reasons.push(`${blockedAttempts} blocked risky attempts (gate allows ${config.gates.maxBlockedAttempts}).`);
-  }
-  const requiredChecks = requiredCommandChecks(verification.filter(hasRecordedOutcome), config);
-  for (const check of requiredChecks) {
-    if (check.status === "failed") {
+  const failedChecks = policyChecks.filter(check => check.status === "failed");
+  for (const check of failedChecks) {
+    if (check.id.startsWith("required-command:") || check.id.startsWith("required-pass:") ||
+        check.id === "generated-file-churn" || check.id === "max-blocked-attempts") {
       status = "blocked";
-      reasons.push(check.message);
+      reasons.push(check.id.startsWith("required-command:") ? check.message : `${check.label}: ${check.message}`);
     }
   }
   if (ledger.evidenceLimitation) {
@@ -525,6 +517,10 @@ function buildDashboardDecision(
   if (verification.length === 0) {
     if (status === "ready") status = "needs-review";
     reasons.push("No verification command with a recorded outcome was found.");
+  }
+  if (status === "ready" && failedChecks.length) {
+    status = "needs-review";
+    reasons.push(...failedChecks.map(check => `${check.label}: ${check.message}`));
   }
   if (!reasons.length) reasons.push("No blocking risks or missing evidence detected.");
 

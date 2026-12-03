@@ -12,6 +12,10 @@ A v3.2.0 database can retain only the first 117 characters of a final response f
 
 Run `agentops audit <original-capture> --quiet` and then `agentops check <session-id>` to reassess the session. Re-import preserves its commit links. An event citation is retained when the corresponding step can still be matched. Without the original capture or a retained final-response payload, the missing text cannot be recovered from the summary.
 
+After upgrading, re-audit a previously imported capture to refresh stored risk
+flags in inspection and reports. The quality gate reevaluates the claims ledger
+on each check.
+
 ## Basic Use
 
 ```bash
@@ -56,6 +60,14 @@ An unfinished command, including a Claude tool call without a result or a Codex 
 
 Forensic inferred commands are review evidence, not observed proof.
 
+To require a passing outcome before handoff, set
+`gates.requiredPassingChecks` to an array of check kinds such as
+`["test", "lint"]`. The default is empty. Each selected kind requires a fresh,
+observed passing run before the final response, even if the response makes
+no claim about it. A later failure of that kind or an intervening edit requires
+a successful rerun. A passing lint run cannot clear a failed test. Supported
+kinds are `test`, `lint`, `typecheck` and `build`.
+
 ## Claims Ledger
 
 Each test, lint, typecheck or build claim in the final response gets a verdict
@@ -83,6 +95,11 @@ import (`evidence_tier` on the `commands` and `tool_calls` rows):
   `$ bun test` line followed by `Process exited with code 0`; any event its
   adapter marked inferred; and any call with no outcome of its own, since a
   structured format alone cannot establish that the call completed.
+
+For Codex exec, a single literal configured command recorded inside an absolute
+`/bin/sh`, `/bin/bash` or `/bin/zsh` login-shell invocation with `-lc` and a
+single-quoted plain command is matched by its inner command. The citation keeps
+the recorded shell invocation. Compound shell programs remain unverified.
 
 Only an observed shell run of a configured command, word for word, supports a
 claim. When no such run decides a claim but matching runs exist that cannot
@@ -174,6 +191,8 @@ when their outcome was recorded: on their own row when they carry an exit code
 or failed status, otherwise at their linked result. For Claude Code, a `tool_result` belongs to
 the most recent call with that id before it, and a call's outcome is its first
 result, so reused ids never share outcomes.
+
+A standalone disclosure such as “I did not run lint.” makes no success claim. Other statements in the response still count.
 
 Claim detection is response-level and errs toward finding claims. A kind is
 claimed when its subject (for example "test" or "lint") and any of its success

@@ -1,9 +1,11 @@
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { handleMcpMessage } from "../src/mcp";
+import { version } from "../package.json";
+import { Database } from "bun:sqlite";
 import { runCli } from "../src/cli";
 
 const originalDb = process.env.AGENTOPS_DB;
@@ -100,3 +102,34 @@ function parseResponse(raw: string | null) {
     error?: { code: number; message: string };
   };
 }
+
+test("MCP reports its package version and leaves absent and legacy stores untouched", () => {
+  const path = process.env.AGENTOPS_DB!;
+  expect(request("initialize").result.serverInfo).toMatchObject({ version });
+  expect(callTool("agentops_list_sessions", {}).result.structuredContent.sessions).toEqual([]);
+  expect(existsSync(path)).toBe(false);
+  const db = new Database(path);
+  db.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, source_path TEXT, agent TEXT, model TEXT, repo TEXT, task TEXT, started_at TEXT, ended_at TEXT, ingested_at TEXT)");
+  db.exec("INSERT INTO sessions (id) VALUES ('legacy')");
+  db.close();
+  const before = readFileSync(path);
+  expect(callTool("agentops_list_sessions", {}).result.structuredContent.sessions[0].id).toBe("legacy");
+  expect(readFileSync(path).equals(before)).toBe(true);
+});
+
+test("read-only MCP opens an empty file and includes committed legacy WAL rows", () => {
+  const path = process.env.AGENTOPS_DB!;
+  writeFileSync(path, "");
+  expect(callTool("agentops_list_sessions", {}).result.structuredContent.sessions).toEqual([]);
+  expect(readFileSync(path).length).toBe(0);
+  const writer = new Database(path);
+  try {
+    writer.exec("PRAGMA journal_mode=WAL");
+    writer.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, source_path TEXT, agent TEXT, model TEXT, repo TEXT, task TEXT, started_at TEXT, ended_at TEXT, ingested_at TEXT)");
+    writer.exec("INSERT INTO sessions (id) VALUES ('in-wal')");
+    expect(callTool("agentops_list_sessions", {}).result.structuredContent.sessions[0].id).toBe("in-wal");
+    expect(writer.query("SELECT name FROM sqlite_master WHERE name = 'session_commits'").get()).toBeNull();
+  } finally {
+    writer.close();
+  }
+});

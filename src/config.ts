@@ -26,6 +26,7 @@ export type AgentOpsConfig = {
   };
   gates: {
     requireVerification: boolean;
+    requiredPassingChecks?: Array<"test" | "lint" | "typecheck" | "build">;
     requiredVerificationCommands: string[];
     maxHighSeverityRisks: number;
     maxBlockedAttempts: number;
@@ -72,6 +73,7 @@ export const defaultConfig: AgentOpsConfig = {
   },
   gates: {
     requireVerification: true,
+    requiredPassingChecks: [],
     requiredVerificationCommands: [],
     maxHighSeverityRisks: 0,
     maxBlockedAttempts: 2,
@@ -229,6 +231,10 @@ function validateConfigShape(value: unknown): string[] {
     if (!isRecord(value.gates)) {
       errors.push("gates must be an object.");
     } else {
+      requireStringArray(value.gates, "gates.requiredPassingChecks", "requiredPassingChecks", errors);
+      if (Array.isArray(value.gates.requiredPassingChecks) && value.gates.requiredPassingChecks.some(kind => !["test", "lint", "typecheck", "build"].includes(kind))) {
+        errors.push("gates.requiredPassingChecks accepts test, lint, typecheck and build.");
+      }
       requireBoolean(value.gates, "gates.requireVerification", "requireVerification", errors);
       requireBoolean(value.gates, "gates.allowUnsupportedFinalClaims", "allowUnsupportedFinalClaims", errors);
       requireBoolean(value.gates, "gates.allowUnverifiedClaims", "allowUnverifiedClaims", errors);

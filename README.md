@@ -56,13 +56,13 @@ and installs it to `/usr/local/bin`. Set `AGENTOPS_INSTALL_DIR` to install it
 somewhere else. The binary bundles the Bun runtime and SQLite. See
 [Installation](docs/INSTALLATION.md) for details and for running from source.
 
-Then try it on the synthetic fixtures:
+Load the built-in demo and review its passing sample:
 
 ```bash
 agentops init
 agentops demo
-agentops look
-agentops check
+agentops look sample-session
+agentops check sample-session
 agentops open
 ```
 
@@ -134,7 +134,11 @@ synthetic fixtures cover all three decisions:
 
 ![Dashboard: a blocked session with high-severity risks and a success claim missing evidence](docs/assets/dashboard-blocked.png)
 
-Reproduce them:
+The built-in demo already includes these sessions. In a binary-only installation,
+`agentops check sample-session` exits 0. To see a rejected gate, run
+`agentops check risky-session` (expected exit 1). Select either session in the dashboard.
+
+From a **source checkout**, you can also import the fixture files directly:
 
 ```bash
 agentops audit ./fixtures/sample-session.jsonl

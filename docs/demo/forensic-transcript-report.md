@@ -51,13 +51,13 @@
 
 | Claim | Verdict | Evidence |
 | --- | --- | --- |
-| test | Unverified | `bun test` (exit 0), [step 6](#event-step-6). Only inferred test evidence: bun test was inferred from text, not observed. Rerun a configured test command in a recorded or provider-JSON session. |
+| test | Unverified | `bun test` (exit 0), [step 6](#event-step-6). Unverified test evidence: bun test was inferred from text, not observed. Rerun a configured test command in a recorded or provider-JSON session. |
 
 ## Risk Flags
 
 ### Medium Severity
 
-- **unverified-claim**: Final response claims test success, but the evidence is unverified. Only inferred test evidence: bun test was inferred from text, not observed. Rerun a configured test command in a recorded or provider-JSON session.
+- **unverified-claim**: Final response claims test success, but the evidence is unverified. Unverified test evidence: bun test was inferred from text, not observed. Rerun a configured test command in a recorded or provider-JSON session.
 
 ### Low Severity
 

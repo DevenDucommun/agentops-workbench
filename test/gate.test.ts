@@ -262,3 +262,42 @@ test("recorded failures are visible separately from a missing result, and a subs
     }
   }
 });
+
+test("dashboard and CLI enforce generated-file policy with the same evidence", () => {
+  const store = openInlineFixture([
+    { type: "session", id: "generated-policy" },
+    { type: "file_edit", path: "dist/sample.js", operation: "edit", linesAdded: 1 },
+    { type: "command", command: "bun test", exitCode: 0 },
+    { type: "final_response", content: "Tests passed." }
+  ]);
+  try {
+    for (const limit of [0, 1]) {
+      const config = { ...defaultConfig, gates: { ...defaultConfig.gates, maxGeneratedFileChurnLines: limit } };
+      const check = evaluateQualityGate(store, "generated-policy", config);
+      const decision = getDashboardSession(store, "generated-policy", config)!.decision.mergeReadiness;
+      expect(check.status).toBe(limit ? "passed" : "failed");
+      expect(decision.status).toBe(limit ? "ready" : "blocked");
+      if (!limit) expect(decision.reasons.join(" ")).toContain("Generated-file churn");
+    }
+  } finally {
+    store.db.close();
+  }
+});
+
+test("required passing tests evaluate the evidence independently of what was claimed", () => {
+  const config: AgentOpsConfig = { ...defaultConfig, gates: { ...defaultConfig.gates, requiredPassingChecks: ["test"] } };
+  const fail = { type: "command", command: "bun test", exitCode: 1 };
+  const pass = { ...fail, exitCode: 0 };
+  const lint = { ...pass, command: "bun run lint" };
+  const edited = { type: "file_edit", path: "src/sample.ts", operation: "edit", linesAdded: 1 };
+  for (const [events, status] of [[[fail], "failed"], [[fail, lint], "failed"], [[fail, pass], "passed"], [[pass, edited], "failed"]] as const) {
+    const store = openInlineFixture([{ type: "session", id: "outcome" }, ...events, { type: "final_response", content: "Review the output." }]);
+    try {
+      expect(evaluateQualityGate(store, "outcome").status).toBe("passed");
+      expect(evaluateQualityGate(store, "outcome", config).status).toBe(status);
+      expect(getDashboardSession(store, "outcome", config)!.decision.mergeReadiness.status === "blocked").toBe(status === "failed");
+    } finally {
+      store.db.close();
+    }
+  }
+});
