@@ -1,7 +1,7 @@
 # Roadmap: v3.2 and later
 
 Status: **proposed**. Nothing below is committed until it has a tracking issue
-and a milestone. Last reviewed: 2026-11-19.
+and a milestone. Last reviewed: 2026-12-02.
 
 The v1.x–v3.1 roadmaps are complete and archived in
 [docs/archive/ROADMAP.md](archive/ROADMAP.md) and
