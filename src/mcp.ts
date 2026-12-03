@@ -1,9 +1,11 @@
-import { readFileSync } from "node:fs";
+import { statSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { version } from "../package.json";
 import { evaluateQualityGate, formatGateJson, formatGateText } from "./gate";
 import { getGitChangesOrEmpty } from "./git";
 import { generateSessionInspection } from "./inspect";
 import { generateGithubRepoComment, generateMarkdownRepoReport, generateMarkdownReport } from "./report";
-import { getSession, getSessionId, listSessions, openStore, type Store } from "./store";
+import { getSession, getSessionId, listSessions, defaultStorePath, migrate, type Store } from "./store";
 import { loadConfig } from "./config";
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -165,7 +167,7 @@ function handleMcpRequest(request: JsonRpcRequest, options: McpOptions): JsonVal
         },
         serverInfo: {
           name: "agentops-workbench",
-          version: packageVersion()
+          version
         }
       };
     case "ping":
@@ -275,11 +277,32 @@ function repoReportTool(args: Record<string, unknown>, options: McpOptions): Too
 }
 
 function withStore<T>(callback: (store: Store) => T): T {
-  const store = openStore();
+  const path = defaultStorePath();
+  const exists = statSync(path, { throwIfNoEntry: false }) !== undefined;
+  const db = exists ? new Database(path, { readonly: true }) : new Database(":memory:");
   try {
-    return callback(store);
+    if (!exists) migrate(db);
+    // Pre-recorder stores need the additive compatibility migration. Run it on
+    // a private memory snapshot so a lookup cannot upgrade the user's file.
+    if (exists && !db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_commits'").get()) {
+      const bytes = db.serialize();
+      // SQLite requires rollback-mode file format bytes for an in-memory
+      // deserialize. Only the private serialized copy is changed (sqlite3_deserialize).
+      if (bytes[18] === 2 && bytes[19] === 2) {
+        bytes[18] = 1;
+        bytes[19] = 1;
+      }
+      const snapshot = bytes.length ? Database.deserialize(bytes) : new Database(":memory:");
+      try {
+        migrate(snapshot);
+        return callback({ path, db: snapshot });
+      } finally {
+        snapshot.close();
+      }
+    }
+    return callback({ path, db });
   } finally {
-    store.db.close();
+    db.close();
   }
 }
 
@@ -340,13 +363,4 @@ function errorResponse(id: string | number | null | undefined, code: number, mes
     id: id ?? null,
     error: { code, message }
   };
-}
-
-function packageVersion(): string {
-  try {
-    const parsed = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version?: unknown };
-    return typeof parsed.version === "string" ? parsed.version : "0.0.0";
-  } catch {
-    return "0.0.0";
-  }
 }

@@ -57,10 +57,40 @@ function evaluateQualityGateSnapshot(
   const session = getSession(store, sessionId);
   if (!session) throw new Error(`Session not found: ${sessionId}`);
 
+  const evidence = readGateEvidence(store, sessionId, config);
+  const checks = evaluateSessionChecks(store, session, evidence, config);
+  const failed = checks.filter((check) => check.status === "failed");
+  return {
+    schemaVersion: "agentops.gate.v1",
+    sessionId,
+    status: failed.length > 0 ? "failed" : "passed",
+    summary: failed.length > 0 ? `${failed.length} quality gate${failed.length === 1 ? "" : "s"} failed.` : "All quality gates passed.",
+    checks,
+    repo: {
+      changedFiles: options.gitChanges?.length ?? 0
+    }
+  };
+}
+
+/** Call inside the transaction that reads the session and evaluates its policy. */
+export function readGateEvidence(store: Store, sessionId: string, config: AgentOpsConfig) {
   const commands = getCommands(store, sessionId);
-  const risks = getRiskFlags(store, sessionId);
-  const files = getFileChanges(store, sessionId);
-  const verification = sessionVerification(store, sessionId, commands, config);
+  return {
+    commands,
+    risks: getRiskFlags(store, sessionId),
+    files: getFileChanges(store, sessionId),
+    verification: sessionVerification(store, sessionId, commands, config),
+    ledger: getClaimsLedger(store, sessionId, config)
+  };
+}
+
+export function evaluateSessionChecks(
+  store: Store,
+  session: NonNullable<ReturnType<typeof getSession>>,
+  { commands, risks, files, verification, ledger }: ReturnType<typeof readGateEvidence>,
+  config: AgentOpsConfig
+): GateCheck[] {
+  const sessionId = session.id;
   const checks: GateCheck[] = [];
 
   const highRisks = gateHighRiskCount(commands, risks, config);
@@ -85,7 +115,18 @@ function evaluateQualityGateSnapshot(
 
   checks.push(...requiredCommandChecks(verification, config));
 
-  const ledger = getClaimsLedger(store, sessionId, config);
+  for (const kind of new Set(config.gates.requiredPassingChecks)) {
+    const outcome = ledger.requiredChecks?.find(check => check.id === kind);
+    const passed = outcome?.verdict === "supported";
+    checks.push({
+      id: `required-pass:${kind}`,
+      label: `Passing ${kind} required`,
+      status: passed ? "passed" : "failed",
+      message: outcome?.reason ?? `No final response with a recorded passing ${kind} check.`,
+      observed: passed ? 1 : 0,
+      threshold: 1
+    });
+  }
   if (ledger.evidenceLimitation) {
     checks.push({
       id: "final-response-completeness", label: "Complete final-response evidence", status: "failed",
@@ -133,17 +174,7 @@ function evaluateQualityGateSnapshot(
   const generatedChurn = files.filter((file) => isGeneratedPath(file.path, config.gates.generatedFilePatterns)).reduce((total, file) => total + (file.linesAdded ?? 0) + (file.linesRemoved ?? 0), 0);
   checks.push(checkAtMost("generated-file-churn", "Generated-file churn", generatedChurn, config.gates.maxGeneratedFileChurnLines));
 
-  const failed = checks.filter((check) => check.status === "failed");
-  return {
-    schemaVersion: "agentops.gate.v1",
-    sessionId,
-    status: failed.length > 0 ? "failed" : "passed",
-    summary: failed.length > 0 ? `${failed.length} quality gate${failed.length === 1 ? "" : "s"} failed.` : "All quality gates passed.",
-    checks,
-    repo: {
-      changedFiles: options.gitChanges?.length ?? 0
-    }
-  };
+  return checks;
 }
 
 /** Evaluate named requirements against observed verification commands, using the current repository policy. */

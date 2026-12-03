@@ -41,6 +41,7 @@ and have safe defaults. See [Compatibility policy](COMPATIBILITY.md).
   },
   "gates": {
     "requireVerification": true,
+    "requiredPassingChecks": [],
     "requiredVerificationCommands": [],
     "maxHighSeverityRisks": 0,
     "maxBlockedAttempts": 2,

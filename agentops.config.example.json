@@ -15,6 +15,7 @@
   },
   "gates": {
     "requireVerification": true,
+    "requiredPassingChecks": [],
     "requiredVerificationCommands": [],
     "maxHighSeverityRisks": 0,
     "allowUnsupportedFinalClaims": false,

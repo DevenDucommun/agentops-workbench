@@ -40,9 +40,9 @@ bun install
 ./bin/agentops --help
 ./bin/agentops init
 ./bin/agentops demo
-./bin/agentops look
-./bin/agentops check
-./bin/agentops save
+./bin/agentops look sample-session
+./bin/agentops check sample-session
+./bin/agentops save --session sample-session
 ```
 
 Repo-aware advanced reports require a git checkout:
@@ -95,9 +95,9 @@ This works from an extracted source archive:
 bun install
 ./bin/agentops init
 ./bin/agentops demo
-./bin/agentops look
-./bin/agentops check
-./bin/agentops save
+./bin/agentops look sample-session
+./bin/agentops check sample-session
+./bin/agentops save --session sample-session
 ```
 
 Repo-aware output still runs from a source archive, but without `.git` it

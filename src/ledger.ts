@@ -70,6 +70,8 @@ export type ClaimsLedger = {
    * a specific claim (evidence trust model, rules 1 and 4).
    */
   eligibleRuns?: CommandRecord[];
+  /** Outcomes required by policy, including checks the final response never mentions. */
+  requiredChecks?: LedgerClaim[];
 };
 
 /**
@@ -121,7 +123,10 @@ export const evidenceClaimRules: EvidenceClaimRule[] = [
  * A missed claim can produce a false pass; an extra one cannot.
  */
 export function claimsRule(rule: Pick<EvidenceClaimRule, "claimPattern">, text: string): boolean {
-  return rule.claimPattern.test(claimText(text));
+  // A standalone disclosure that a check was skipped asserts no outcome.
+  // Keep all other clauses, including a positive claim about that same check.
+  const remaining = text.replace(/(^|[.!?\n])\s*(?:I|we)\s+(?:did not|didn't)\s+run\s+(?:the\s+)?(?:tests?|test suite|lint|linting|typecheck|type check|build)\s*(?=[.!?\n]|$)/gi, "$1");
+  return rule.claimPattern.test(claimText(remaining));
 }
 
 /**
@@ -380,6 +385,7 @@ export function commandOutcome(command: Pick<CommandRecord, "status" | "exitCode
 type AppliedChange = { rowId: number; step: number; path: string };
 
 export type LedgerInput = {
+  sourceAdapter?: string | null;
   latestChange?: AppliedChange;
   runStarts?: Map<number, number>;
   sessionId: string;
@@ -488,16 +494,32 @@ export function buildClaimsLedger(input: LedgerInput): ClaimsLedger {
 
   // Claims are read from the full final response and the summary together.
   const text = [...new Set([finalEvent.text, finalEvent.summary ?? ""])].join(" ");
+  // Codex exec renders its single literal command inside a login-shell invocation.
+  // Preserve the recorded spelling for citations. Only unwrap one quoted literal.
+  const supportText = (command: string) => {
+    if (input.sourceAdapter !== "codex-exec-jsonl") return command;
+    const literal = /^\/bin\/(?:bash|zsh|sh) -lc '([A-Za-z0-9_./= -]+)'$/.exec(command);
+    return literal && literal[0] === command ? literal[1] : command;
+  };
   for (const rule of evidenceClaimRules) {
-    if (!claimsRule(rule, text)) continue;
+    const claimed = claimsRule(rule, text);
+    const required = input.config?.gates.requiredPassingChecks?.includes(rule.id);
+    if (!claimed && !required) continue;
+    const recordVerdict = (claim: LedgerClaim) => {
+      if (claimed) ledger.claims.push(claim);
+      if (required) {
+        ledger.requiredChecks ??= [];
+        ledger.requiredChecks.push(claim);
+      }
+    };
     // Evidence is asymmetric: any failed run that mentions the kind counts
     // against the claim, whatever its tier; only a passing, observed shell run
     // of a configured command, word for word (rule 3), counts for it.
     const evidence = ordered
       .filter((command) =>
         commandOutcome(command) === "failed"
-          ? mentionsKind(rule, command.command, input.config)
-          : isObserved(command) && fromShell(command) && isSupportCommand(rule, command.command, input.config)
+          ? mentionsKind(rule, supportText(command.command), input.config)
+          : isObserved(command) && fromShell(command) && isSupportCommand(rule, supportText(command.command), input.config)
       )
       .map((command): LedgerEvidence => toEvidence(command, commandOutcome(command)));
     const cited = evidence.at(-1) ?? null;
@@ -509,7 +531,7 @@ export function buildClaimsLedger(input: LedgerInput): ClaimsLedger {
         const status = (command.status ?? "").toLowerCase();
         if (status === "denied" || status === "declined") return false;
         if (command.eventId !== null && command.eventId >= finalEvent.rowId) return false;
-        return mentionsKind(rule, command.command, input.config) || isSupportCommand(rule, command.command, input.config);
+        return mentionsKind(rule, supportText(command.command), input.config) || isSupportCommand(rule, supportText(command.command), input.config);
       });
       const latest = inferred.at(-1);
       if (latest) {
@@ -517,7 +539,7 @@ export function buildClaimsLedger(input: LedgerInput): ClaimsLedger {
         const late = hasOwnOutcome(latest) && !beforeFinal(latest);
         const known = hasOwnOutcome(latest) && !late;
         const basis = toEvidence(latest, known ? commandOutcome(latest) : "unknown");
-        ledger.claims.push({
+        recordVerdict({
           id: rule.id, label: rule.label, category: rule.category, verdict: "unverified",
           reason: unverifiedReason(rule.label, latest, { known, late, observedShell: isObserved(latest) && fromShell(latest) }, inferred.length),
           evidence: [], cited: basis
@@ -532,7 +554,7 @@ export function buildClaimsLedger(input: LedgerInput): ClaimsLedger {
     const reason = stale
       ? `Rerun ${cited.command}: ${change.path} changed at step ${change.step} without a subsequent passing run.`
       : reasonFor(rule.label, cited, evidence.length);
-    ledger.claims.push({ id: rule.id, label: rule.label, category: rule.category, verdict, reason, evidence, cited });
+    recordVerdict({ id: rule.id, label: rule.label, category: rule.category, verdict, reason, evidence, cited });
   }
   return ledger;
 }
@@ -616,6 +638,7 @@ function readClaimsLedger(store: Store, sessionId: string, config: AgentOpsConfi
     runStarts,
     commands,
     linkedStatusIsOutcome,
+    sourceAdapter: adapter?.sourceAdapter,
     config,
     eventIds,
     resultRowIds,
@@ -726,11 +749,11 @@ function unverifiedReason(
           : !outcome.observedShell
             ? "was not a shell execution"
             : "is not one of the configured commands, word for word";
-  const more = runs > 1 ? ` (${runs} matching runs, none observed)` : "";
-  const next = basis !== null || outcome.late || !outcome.known
+  const more = runs > 1 ? ` (${runs} matching runs, none can support the claim)` : "";
+  const next = basis !== null || outcome.late || !outcome.known || !outcome.observedShell || !isSafeSupportCommand(run.command)
     ? `Rerun a configured ${label} command in a recorded or provider-JSON session.`
     : `Run a configured ${label} command, or add this exact form to evidence.supportCommands.`;
-  return `Only inferred ${label} evidence: ${run.command} ${why}${more}. ${next}`;
+  return `Unverified ${label} evidence: ${run.command} ${why}${more}. ${next}`;
 }
 
 function reasonFor(label: string, cited: LedgerEvidence | null, runs: number): string {

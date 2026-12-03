@@ -1295,3 +1295,21 @@ describe("failed runs retain their configured evidence kind", () => {
     expect(trace.events.find((event) => event.command === "bun test")).toMatchObject({ status: "failed", exitCode: 1 });
   });
 });
+
+test("Codex literal login-shell evidence keeps its original citation", () => {
+  const wrapped = "/bin/zsh -lc 'bun test'";
+  const check = (command: string, sourceAdapter: string) => buildClaimsLedger({
+    sessionId: "wrapped", sourceAdapter,
+    commands: [{ id: 1, eventId: 1, command, status: "completed", exitCode: 0, output: null }],
+    finalEvent: { rowId: 2, eventId: null, text: "Tests passed. I did not run lint." },
+    eventIds: new Map()
+  }).claims;
+  const claims = check(wrapped, "codex-exec-jsonl");
+  expect(claims.map(c => c.id)).toEqual(["test"]);
+  expect(claims[0]).toMatchObject({ verdict: "supported", cited: { command: wrapped, exitCode: 0 } });
+  expect(check(wrapped, "agentops-jsonl")[0].verdict).toBe("unverified");
+  const compound = check("/bin/zsh -lc 'bun test && echo done'", "codex-exec-jsonl")[0];
+  expect(compound.verdict).toBe("unverified");
+  expect(compound.reason).not.toContain("add this exact form");
+  expect(evaluateEvidenceClaims("I did not run lint. Lint passed.", []).find(c => c.id === "lint")?.claimed).toBe(true);
+});
