@@ -34,6 +34,8 @@ stream:
   The ledger links each claim about tests, lint, typecheck and builds
   to the run that supports or contradicts it, in the CLI, the PR comment, the
   dashboard and the [GitHub Action](#github-action).
+  For Claude Code sessions, the ledger recognizes a passing `bun test 2>&1`
+  rerun and flags any subsequent edit that needs verification.
 - The opt-in [Claude Code recorder](#record-claude-code-sessions-automatically-preview)
   ships as a preview. It leaves preview when its dogfood gate in the
   [release checks](docs/specs/forensic-recorder/tasks.md) passes.
