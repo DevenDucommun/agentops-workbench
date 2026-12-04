@@ -46,7 +46,7 @@ work that follows them in #190. Completion evidence lives on the owning issues.
 | Step | Work | State (2026-12-04) |
 |------|------|--------------------|
 | Fixes | Literal Codex verification commands and explicit skipped checks (#184, #187); repository policy in dashboard readiness (#185); `gates.requiredPassingChecks` (#186); a reproducible binary-only quickstart (#188); read-only MCP lookups that report the compiled version (#189) | Shipped in v3.4.1 |
-| 1 | Qualify the packaged build: fresh binary-only install, quickstart, both gate exits, dashboard, PR report and the real GitHub Action | Done for v3.4.5 and v3.4.6 on macOS arm64 and Debian Linux x64 |
+| 1 | Qualify the packaged build: fresh binary-only install, quickstart, both gate exits, dashboard, PR report and the real GitHub Action | Done for v3.4.5 and v3.4.6: fresh install and both gate exits on macOS arm64 and Debian x64; installed dashboard and PR report on macOS; candidate matrix and composite Action on hosted Ubuntu |
 | 2 | Make provider compatibility repeatable: reduce current Codex and Claude Code test runs to reviewed synthetic fixtures for release acceptance | Done: rerun and edit-after-test cases for both providers run under default and strict policies (v3.4.2–v3.4.4) |
 | 3 | Complete the recorder pilot (#157): reconcile captured, interrupted and imported sessions; recovery and selective removal in a checkout and a linked worktree; hook p95 against 50 ms | In progress until 2026-12-09 |
 | 4 | Evaluate adoption, then schedule provenance: reviewer usefulness, false blocks and false passes, whether the Action can be a required check; then v3.5 (#152) | Waits on step 3 |
