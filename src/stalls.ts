@@ -22,8 +22,7 @@ const START_STATUSES = new Set(["started", "in_progress", "running"]);
  * outcome (an exit code, or a failed or success status such as `timed_out` or
  * `completed`). The command is compared exactly, after trimming leading and
  * trailing whitespace. A rerun counts only if it started after the failure's
- * result was recorded. Hook invocation IDs identify a recorded start; other
- * start rows are matched in order and overlapping runs may be paired wrongly.
+ * result was recorded. Overlapping starts require a recorded invocation identity.
  * `repeated-edits`: one file changed at least `repeatedEditThreshold` times.
  * The caller supplies only applied file changes. The store keeps attempts for
  * session reports and existing gates, including sensitive-file checks.
@@ -35,42 +34,57 @@ export function detectStalls(
   context?: CommandContext
 ): StallFlag[] {
   const flags: StallFlag[] = [];
-  const editRows = fileChanges.map((file) => file.eventId).filter((id): id is number => id !== null);
-
+  const editRows = fileChanges.flatMap(file => file.eventId === null ? [] : [context?.resultRowIds.get(file.eventId) ?? file.eventId]);
   const shell = commands
     .filter((command) => !context || command.eventId === null || isShellExecution(context.eventTypes.get(command.eventId), context.toolNames.get(command.eventId)))
     .sort((a, b) => (a.eventId ?? 0) - (b.eventId ?? 0) || a.id - b.id);
-  // A run starts at its own row, or at the open start row of the same command
-  // (Codex records item.started and item.completed as separate rows). Its outcome
-  // is known at its linked result (Claude Code) or at its own row.
-  const openStarts = new Map<string, Array<number | null>>();
-  const runs: Array<{ run: CommandRecord; key: string; start: number | null; outcome: number | null }> = [];
+  const openStarts = new Map<string, { start: number | null; remaining: number }>();
+  const runs: Array<{ run: CommandRecord; key: string; start: number | null; outcome: number }> = [];
   for (const command of shell) {
+    const row = command.eventId;
     const key = normalizeCommand(command.command);
-    if (key.includes("[REDACTED:")) continue;
-    const status = (command.status ?? "").toLowerCase();
-    if (START_STATUSES.has(status) && command.exitCode === null) {
-      openStarts.set(key, [...(openStarts.get(key) ?? []), command.eventId]);
+    if (row === null || key.includes("[REDACTED:")) continue;
+    const invocation = context?.invocationKeys.get(row);
+    const pairingKey = JSON.stringify([key, invocation]);
+    const pending = openStarts.get(pairingKey);
+    const result = context?.resultRowIds.get(row);
+    const linkedStart = context?.hookStartRows.get(row) ?? (result === undefined ? undefined : row);
+    if (START_STATUSES.has((command.status ?? "").toLowerCase())) {
+      // A linked background acknowledgement is not a start for a later run.
+      if (command.exitCode !== null || linkedStart !== undefined) continue;
+      if (!pending) openStarts.set(pairingKey, { start: row, remaining: 1 });
+      else if (!invocation) {
+        // Older captures may omit IDs. Once identical starts overlap, their
+        // individual start times cannot be assigned until all have finished.
+        pending.start = null;
+        pending.remaining++;
+      }
       continue;
     }
-    if (!hasRecordedOutcome(command)) continue;
-    const pending = openStarts.get(key) ?? [];
-    const linkedStart = command.eventId === null ? undefined : context?.hookStartRows.get(command.eventId);
-    const start = linkedStart ?? (pending.length > 0 ? pending.shift() ?? null : command.eventId);
-    const outcome = command.eventId === null ? null : (context?.resultRowIds.get(command.eventId) ?? command.eventId);
-    runs.push({ run: command, key, start, outcome });
+    const start = linkedStart ?? (pending ? pending.start : row);
+    if (pending && --pending.remaining === 0) openStarts.delete(pairingKey);
+    if (hasRecordedOutcome(command)) runs.push({ run: command, key, start, outcome: result ?? row });
   }
 
   const retries = new Map<string, { command: string; count: number; firstEventId: number | null }>();
   const lastRun = new Map<string, (typeof runs)[number]>();
-  for (const current of runs) {
+  // Judge each start by what had finished at that point. Another invocation
+  // can finish while the rerun is already in flight.
+  const outcomes = [...runs].sort((a, b) => a.outcome - b.outcome);
+  let nextOutcome = 0;
+  for (const current of runs.sort((a, b) => (a.start ?? 0) - (b.start ?? 0))) {
+    const start = current.start;
+    if (start === null) continue;
+    while (nextOutcome < outcomes.length && outcomes[nextOutcome].outcome < start) {
+      const finished = outcomes[nextOutcome++];
+      lastRun.set(finished.key, finished);
+    }
     const previous = lastRun.get(current.key);
-    if (previous && commandOutcome(previous.run) === "failed" && startedAfter(current.start, previous.outcome) && !editedBetween(editRows, previous.outcome, current.start)) {
+    if (previous && commandOutcome(previous.run) === "failed" && !editRows.some(row => row > previous.outcome && row < start)) {
       const entry = retries.get(current.key) ?? { command: current.key, count: 0, firstEventId: current.run.eventId };
       entry.count += 1;
       retries.set(current.key, entry);
     }
-    lastRun.set(current.key, current);
   }
   for (const { command, count, firstEventId } of retries.values()) {
     flags.push({
@@ -104,15 +118,4 @@ export function detectStalls(
 /** A command's identity: the exact string, with only leading and trailing whitespace trimmed. */
 export function normalizeCommand(command: string): string {
   return command.trim();
-}
-
-/** True when a run started after an earlier run's outcome. Rows that cannot be ordered count as later. */
-function startedAfter(start: number | null, outcome: number | null): boolean {
-  return start === null || outcome === null || start > outcome;
-}
-
-/** True when a file change sits between two runs. Runs without event rows cannot be ordered, so they count as separated. */
-function editedBetween(editRows: number[], from: number | null, to: number | null): boolean {
-  if (from === null || to === null) return true;
-  return editRows.some((row) => row > from && row < to);
 }

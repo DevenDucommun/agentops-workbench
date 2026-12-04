@@ -1,5 +1,5 @@
 import type { ParsedTranscript } from "../types";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 import { analyzeSession } from "../analyzer";
 import { parseClaudeHooksJsonl } from "../claudeHooks";
@@ -61,6 +61,8 @@ export type SpoolIngestOptions = {
   /** Store path; defaults to `<repoRoot>/.agentops/agentops.db`, which `look` reads from the repo root. */
   dbPath?: string;
   config?: AgentOpsConfig;
+  /** A checkout can veto raw storage in its shared repository database. */
+  allowRaw?: boolean;
   /** Config file for the turn verdict; defaults to `<repoRoot>/agentops.config.json`. */
   configPath?: string;
 };
@@ -77,9 +79,12 @@ export function ingestSpoolFile(spoolFile: string, options: SpoolIngestOptions):
 }
 
 function ingestSpoolFileWithin(spoolFile: string, options: SpoolIngestOptions): SpoolIngestResult {
-  const config = options.config ?? repoConfig(options.repoRoot);
+  const configured = options.config ?? repoConfig(options.repoRoot);
+  const config = options.allowRaw === false && configured.privacy.storeRawPayload
+    ? { ...configured, privacy: { ...configured.privacy, storeRawPayload: false } } : configured;
   let content: string;
   try {
+    spoolFile = realpathSync.native(spoolFile);
     content = readFileSync(spoolFile, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new SpoolGoneError(`spool removed: ${spoolFile}`);

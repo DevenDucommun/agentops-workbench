@@ -36,7 +36,15 @@ if [ -z "$tag" ]; then
 fi
 
 url="https://github.com/${REPO}/releases/download/${tag}/${asset}"
+if [ ! -d "$INSTALL_DIR" ]; then
+  mkdir -p "$INSTALL_DIR" || sudo mkdir -p "$INSTALL_DIR"
+fi
+if [ -d "${INSTALL_DIR}/agentops" ]; then
+  echo "Cannot install over a directory: ${INSTALL_DIR}/agentops" >&2
+  exit 1
+fi
 tmp="$(mktemp)"
+trap 'rm -f "$tmp"' 0
 echo "Downloading ${asset} (${tag})..."
 curl -fSL "$url" -o "$tmp"
 chmod +x "$tmp"

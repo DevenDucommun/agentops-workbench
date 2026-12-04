@@ -4,10 +4,12 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { COMPILE_FLAGS } from "./compile-flags";
 
+// The pinned compiler's default x64 target requires newer CPU instructions.
+// A single baseline artifact also runs on older and translated x64 CPUs.
 const targets = [
   { asset: "agentops-darwin-arm64", target: "bun-darwin-arm64" },
-  { asset: "agentops-darwin-x64", target: "bun-darwin-x64" },
-  { asset: "agentops-linux-x64", target: "bun-linux-x64" },
+  { asset: "agentops-darwin-x64", target: "bun-darwin-x64-baseline" },
+  { asset: "agentops-linux-x64", target: "bun-linux-x64-baseline" },
   { asset: "agentops-linux-arm64", target: "bun-linux-arm64" }
 ];
 

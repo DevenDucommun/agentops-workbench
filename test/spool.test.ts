@@ -237,11 +237,11 @@ describe("AC4: failures never throw", () => {
 describe("paths", () => {
   test("unsafe session ids are hashed into the file name", () => {
     expect(spoolFileName("0a1b2c3d-0001-4000-8000-000000000001")).toBe("0a1b2c3d-0001-4000-8000-000000000001.jsonl");
-    expect(spoolFileName("../../etc/passwd")).toMatch(/^sid-[0-9a-f]{32}\.jsonl$/);
+    expect(spoolFileName("../../etc/passwd")).toMatch(/^sid~[0-9a-f]{32}\.jsonl$/);
     expect(spoolFileName("")).toBeNull();
     const dir = tempDir();
     expect(appendHookPayload(dir, { session_id: "../escape", hook_event_name: "Stop" }).ok).toBe(true);
-    expect(readdirSync(dir).every((f) => f.startsWith("sid-"))).toBe(true);
+    expect(readdirSync(dir).every((f) => f.startsWith("sid~"))).toBe(true);
   });
 
   test("the spool lives under the user state directory, never the repo", () => {

@@ -2,7 +2,8 @@ import { Database } from "bun:sqlite";
 import { type BigIntStats, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { sha256 } from "../redaction";
-import { forgottenPath, spoolPath } from "./spool";
+import { recoverAbandonedForgetLock } from "./forgetLock";
+import { existingLegacyPath, forgottenPath, legacySpoolPath, spoolPath } from "./spool";
 
 export class ExpiredDelivery extends Error {}
 
@@ -35,7 +36,11 @@ export function createHookDelivery(spoolDir: string, sessionId: string) {
   mkdirSync(spoolDir, { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(join(spoolDir, ".delivery-"));
   try {
-    writeFileSync(join(dir, "owner"), JSON.stringify({ id: crypto.randomUUID(), session: sha256(sessionId), forget: forgetVersion(spool) }), { mode: 0o600, flag: "wx" });
+    // A ticket can predate the first post-upgrade append. Bind that delivery
+    // to its owned old inode so deleting the old name invalidates the retry.
+    const old = !statSync(spool, { throwIfNoEntry: false }) && legacySpoolPath(spoolDir, sessionId);
+    const legacyFile = old ? identity(statSync(old, { bigint: true })) : undefined;
+    writeFileSync(join(dir, "owner"), JSON.stringify({ id: crypto.randomUUID(), session: sha256(sessionId), forget: forgetVersion(spool), legacyFile }), { mode: 0o600, flag: "wx" });
     new Database(join(dir, "gate"), { create: true }).close();
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
@@ -149,6 +154,10 @@ export function withDelivery<T>(spoolDir: string, spoolFile: string, ticket: str
       }
       try {
         const held = statSync(lock, { bigint: true });
+        if (held.isDirectory()) {
+          if (recoverAbandonedForgetLock(lock)) continue;
+          throw new ExpiredDelivery("session is being forgotten");
+        }
         if (held.dev === mine.dev && held.ino === mine.ino) break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -159,6 +168,11 @@ export function withDelivery<T>(spoolDir: string, spoolFile: string, ticket: str
     try {
       const binding = JSON.parse(readFileSync(owner, "utf8"));
       if (binding.session !== sha256(sessionId)) throw new Error("delivery belongs to a different session");
+      if (binding.legacyFile !== undefined) {
+        const old = existingLegacyPath(spoolDir, sessionId);
+        const file = old && statSync(old, { bigint: true, throwIfNoEntry: false });
+        if (!file || identity(file) !== binding.legacyFile) throw new ExpiredDelivery("delivery spool was removed or replaced");
+      }
       if (binding.forget !== forgetVersion(spoolFile)) throw new ExpiredDelivery("session was forgotten during delivery");
       return fn(new Delivery(dir, binding.session, binding.id));
     } finally {

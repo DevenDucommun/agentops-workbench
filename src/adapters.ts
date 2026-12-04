@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import type { AgentOpsConfig } from "./config";
 import { detectClaudeHooks, parseClaudeHooksJsonl } from "./claudeHooks";
 import { parseClaudeCodeStreamJsonl } from "./claudeStream";
@@ -10,6 +10,7 @@ import type { ParsedTranscript } from "./types";
 export type AdapterInput = {
   sourcePath: string;
   content: string;
+  canonicalPath?: string;
 };
 
 export type AdapterDetection = {
@@ -137,10 +138,15 @@ export function detectAdapters(input: AdapterInput): Array<{ adapter: Adapter; d
 }
 
 export function loadAdapterInput(sourcePath: string): AdapterInput {
-  return {
-    sourcePath,
-    content: readFileSync(sourcePath, "utf8")
-  };
+  const canonicalPath = realpathSync.native(sourcePath);
+  const bytes = readFileSync(canonicalPath);
+  try {
+    // Lossy decoding can give distinct captures the same content hash.
+    const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    return { sourcePath, content, canonicalPath };
+  } catch {
+    throw new Error(`Invalid UTF-8 in session artifact: ${sourcePath}`);
+  }
 }
 
 export function resolveAdapter(input: AdapterInput, adapterId?: string): Adapter {

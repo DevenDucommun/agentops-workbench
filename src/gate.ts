@@ -3,7 +3,7 @@ import type { AgentOpsConfig } from "./config";
 import { defaultConfig } from "./config";
 import type { GitChange } from "./git";
 import type { CommandRecord } from "./types";
-import { getClaimsLedger, commandOutcome } from "./ledger";
+import { getClaimsLedger, getCommandContext, commandOutcome } from "./ledger";
 import { getCommands, getFileChanges, getRiskFlags, getSession, type Store } from "./store";
 
 export type GateStatus = "passed" | "failed";
@@ -94,7 +94,23 @@ export function evaluateSessionChecks(
   const checks: GateCheck[] = [];
 
   const highRisks = gateHighRiskCount(commands, risks, config);
-  checks.push(checkAtMost("max-high-risks", "High-severity risks", highRisks, config.gates.maxHighSeverityRisks));
+  const highRiskCheck = checkAtMost("max-high-risks", "High-severity risks", highRisks, config.gates.maxHighSeverityRisks);
+  if (highRiskCheck.status === "failed" && session.source_adapter === "codex-exec-jsonl" && !config.risk.treatBlockedAsExecuted) {
+    const flagged = new Set(risks.filter(r => r.category === "destructive-command").map(r => r.eventId));
+    const declined = new Map<string, number>();
+    for (const row of commands) {
+      if (row.status === "declined" && row.eventId !== null) declined.set(row.command, row.eventId);
+    }
+    const ambiguous = commands.filter(row => row.status === "in_progress" && row.exitCode === null && row.eventId !== null &&
+      flagged.has(row.eventId) && (declined.get(row.command) ?? 0) > row.eventId);
+    if (ambiguous.length) {
+      const { invocationKeys } = getCommandContext(store, sessionId);
+      if (ambiguous.some(row => row.eventId !== null && !invocationKeys.has(row.eventId))) {
+        highRiskCheck.message += " A start and a later decline share the same command, but the store lacks a start invocation ID. Re-import the original Codex capture with agentops audit to recover any recorded IDs.";
+      }
+    }
+  }
+  checks.push(highRiskCheck);
   // Blocked risky commands are informational one by one; repeated attempts fail the gate (spec R2.4).
   // Counted from the stored commands, not flags, so a store analyzed before this
   // rule existed (or an interrupted analysis) cannot hide them.

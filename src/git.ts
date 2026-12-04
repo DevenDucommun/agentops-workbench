@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { lstatSync, realpathSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 
 export type GitChange = {
   path: string;
@@ -61,9 +63,35 @@ function isInsideWorkTree(cwd: string): boolean {
     const { code, stderr } = error as { code?: string; stderr?: string | Buffer };
     if (code === "ENOENT") return false;
     // Only Git's own diagnostic line counts, not the phrase inside another message.
-    if (/^fatal: not a git repository\b/m.test(String(stderr ?? ""))) return false;
+    const diagnostic = String(stderr ?? "");
+    if (/^fatal: not a git repository\b/m.test(diagnostic) && !hasGitMetadata(cwd, diagnostic)) return false;
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Unable to read git state: ${message}`);
+  }
+}
+
+// Git emits the same discovery error for an unreadable HEAD and for a directory
+// outside a repository. Check the discovery path before treating it as empty.
+function hasGitMetadata(cwd: string, diagnostic: string): boolean {
+  if (process.env.GIT_DIR) return true;
+  const ceilings = new Set<string>();
+  let followSymlinks = true;
+  for (const path of (process.env.GIT_CEILING_DIRECTORIES ?? "").split(delimiter)) {
+    if (!path) followSymlinks = false; // Git treats subsequent entries as already canonical.
+    if (!isAbsolute(path)) continue;
+    try {
+      ceilings.add(followSymlinks ? realpathSync(path) : path);
+    } catch {
+      // Git ignores ceiling entries it cannot resolve.
+    }
+  }
+  const mount = diagnostic.match(/^fatal: not a git repository \(or any parent up to mount point (.+)\)$/m)?.[1];
+  let dir = realpathSync(cwd);
+  while (true) {
+    if (lstatSync(join(dir, ".git"), { throwIfNoEntry: false })) return true;
+    const parent = dirname(dir);
+    if (parent === dir || dir === mount || ceilings.has(parent)) return false;
+    dir = parent;
   }
 }
 

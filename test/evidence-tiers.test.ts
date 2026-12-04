@@ -98,6 +98,14 @@ const PASS = { stdout: "1 pass", stderr: "", interrupted: false };
 const withSupport = (support: AgentOpsConfig["evidence"]["supportCommands"]): AgentOpsConfig => ({ ...defaultConfig, evidence: { ...defaultConfig.evidence, supportCommands: support } });
 
 describe("#154: every case gets the expected verdict and citation", () => {
+  test("an explicitly configured script verifies the session and supports its own passing claim", () => {
+    const config = withSupport({ test: ["./check-suite"] });
+    const result = (cmd: string, exit: number) => run([session("custom"), shell(cmd, "completed", exit), final("Tests passed.")], "custom.jsonl", config);
+    expectCase(result("./check-suite", 0), { verdict: "supported", cite: "./check-suite", gate: "passed" });
+    expectCase(result("./check-suite", 1), { verdict: "contradicted", cite: "./check-suite", gate: "failed" });
+    expect(result("./check-suite --help", 0).gate.status).toBe("failed");
+  });
+
   test("1: a non-shell tool, or a generic event that only carries a command, never supports", () => {
     const mcp = { id: "i1", type: "mcp_tool_call", server: "reference", tool: "reference.shell", arguments: { command: "bun test" }, result: { content: [] }, error: null, status: "completed" };
     expect(["unsupported", "unverified"]).toContain(String(run(codex("c1", [mcp], "Tests passed."), "codex.jsonl").claim?.verdict));

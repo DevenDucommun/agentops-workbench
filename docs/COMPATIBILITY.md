@@ -141,11 +141,14 @@ Supported in `v3.0.0`:
 | `claude-code-stream-json` | Explicit `claude -p --output-format stream-json` JSONL capture | Supported native stream |
 | `codex-exec-jsonl` | Explicit `codex exec --json` JSONL capture | Supported native stream |
 | `forensic-text` | Saved terminal transcript or copied coding-agent text | Experimental forensic import |
-| `claude-hooks` | Recorder spool or raw Claude Code hook payloads, one JSON object per line (unreleased; ships in v3.3.0) | Preview |
+| `claude-hooks` | Recorder spool or raw Claude Code hook payloads, one JSON object per line (available since v3.3.0) | Preview |
 
 `claude-hooks` payload shapes were checked against Claude Code 2.1.328 in
 [spike S1](specs/forensic-recorder/spike-s1.md). Fixtures:
-`fixtures/claude-hooks/`. Unknown fields are kept and ignored.
+`fixtures/claude-hooks/`. The spool retains unknown hook fields subject to its
+redaction and size limits. Import drops unrecognized top-level fields. Fields
+nested in an object the adapter stores, such as commit metadata, can reach
+SQLite when raw storage is enabled. See [Recorder privacy](PUBLICATION_AND_PRIVACY.md#what-is-kept).
 
 Native stream schemas last checked on 2026-11-02:
 

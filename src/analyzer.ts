@@ -2,7 +2,7 @@ import type { AgentOpsConfig, RiskSuppression } from "./config";
 import { defaultConfig } from "./config";
 import type { Store } from "./store";
 import type { CommandRecord } from "./types";
-import { type ClaimsLedger, claimsRule, claimText, commandOutcome, type EvidenceClaimId, evidenceClaimRules, getClaimsLedger, getCommandContext, hasOwnRecordedOutcome, hasRecordedOutcome, isShellExecution, mentionsRuleCommand } from "./ledger";
+import { type ClaimsLedger, claimsRule, claimText, commandOutcome, type EvidenceClaimId, evidenceClaimRules, getClaimsLedger, getCommandContext, hasOwnRecordedOutcome, hasRecordedOutcome, isShellExecution, isSupportCommand, mentionsRuleCommand } from "./ledger";
 import { detectStalls } from "./stalls";
 import { getCommands, getEvents, getFileChanges, getSession, getUnconfirmedFileEvents } from "./store";
 import { verificationInvocations } from "./verificationCommand";
@@ -33,7 +33,7 @@ const privacyRedactionPattern = /\[REDACTED:(email|local-path)\]/;
 
 export function analyzeSession(store: Store, sessionId: string, config: AgentOpsConfig = defaultConfig): void {
   const db = store.db;
-  db.query("DELETE FROM risk_flags WHERE session_id = $sessionId").run({ $sessionId: sessionId });
+  db.query("DELETE FROM risk_flags WHERE session_id = CAST($sessionId AS TEXT)").run({ $sessionId: Buffer.from(sessionId) });
 
   const flags: RiskFlag[] = [];
   const commands = getCommands(store, sessionId);
@@ -190,12 +190,12 @@ export function analyzeSession(store: Store, sessionId: string, config: AgentOps
 
   const insert = db.query(`
     INSERT INTO risk_flags (session_id, event_id, severity, category, message)
-    VALUES ($sessionId, $eventId, $severity, $category, $message)
+    VALUES (CAST($sessionId AS TEXT), $eventId, $severity, $category, $message)
   `);
   db.transaction(() => {
     for (const flag of unsuppressedFlags) {
       insert.run({
-        $sessionId: sessionId,
+        $sessionId: Buffer.from(sessionId),
         $eventId: flag.eventId,
         $severity: flag.severity,
         $category: flag.category,
@@ -272,7 +272,7 @@ export function isObservedVerification(command: CommandRecord, config: AgentOpsC
  */
 export function sessionVerification(store: Store, sessionId: string, commands: readonly CommandRecord[], config: AgentOpsConfig): CommandRecord[] {
   const { eventTypes, toolNames, resultRowIds } = getCommandContext(store, sessionId);
-  const adapter = store.db.query("SELECT source_adapter AS sourceAdapter FROM sessions WHERE id = $sid").get({ $sid: sessionId }) as { sourceAdapter: string | null } | null;
+  const adapter = store.db.query("SELECT source_adapter AS sourceAdapter FROM sessions WHERE id = CAST($sid AS TEXT)").get({ $sid: Buffer.from(sessionId) }) as { sourceAdapter: string | null } | null;
   // The same own-outcome rule as the claims ledger (#175): a bare "completed"
   // status with no exit code or linked result does not count.
   const outcome = { linkedStatusIsOutcome: adapter?.sourceAdapter === "claude-code-stream-json", resultRowIds };
@@ -290,11 +290,14 @@ export function isVerificationCommand(command: CommandRecord | string, config: A
 
 /** Only text belonging to an observed verifier participates in named requirements. */
 export function verificationTexts(command: CommandRecord | string, config: AgentOpsConfig): string[] {
+  const text = typeof command === "string" ? command : command.command;
+  if (evidenceClaimRules.some(rule => config.evidence.supportCommands?.[rule.id] && isSupportCommand(rule, text, config))) {
+    return [text.trim().replace(/ +/g, " ")];
+  }
   const tasks = config.evidence.verificationCommands;
   const keywords = tasks.filter(Boolean).map(escapeRegex).join("|");
   if (!keywords) return [];
   const pattern = new RegExp(`\\b(?:${keywords})\\b`, "i");
-  const text = typeof command === "string" ? command : command.command;
   const passed = typeof command !== "string" && hasRecordedOutcome(command) && commandOutcome(command) === "passed";
   return verificationInvocations(text, passed).flatMap(({ runner, args }) => {
     const matches = runner === "make" || runner === "gmake" ? args.some(goal => tasks.includes(goal)) : pattern.test(args.join(" "));

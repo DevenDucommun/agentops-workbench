@@ -1,9 +1,9 @@
 import { finishCli, type CliResult } from "./cliResult";
 import { storeHookTranscript } from "./recorder/ingest";
 import { isForgotten, spoolGeneration } from "./recorder/spool";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 import { adapters, detectAdapters, loadAdapterInput, resolveAdapter } from "./adapters";
 import { demoFixtures } from "./demoFixtures";
 import { analyzeSession } from "./analyzer";
@@ -650,7 +650,7 @@ function formatAuditImportSummary(sessionId: string, eventCount: number, adapter
 function ingestInput(store: Store, input: ReturnType<typeof loadAdapterInput>, adapterId: string, config: ReturnType<typeof loadConfig>) {
   // The spool's real path, taken while the file just read still exists, so an
   // audit through a symlink checks the same forgotten marker forget wrote.
-  const spoolFile = realPathOrSelf(input.sourcePath);
+  const spoolFile = input.canonicalPath ?? input.sourcePath;
   const adapter = resolveAdapter(input, adapterId);
   const transcript = adapter.parse(input, config);
   if (adapter.id === "claude-hooks") {
@@ -671,14 +671,6 @@ function ingestInput(store: Store, input: ReturnType<typeof loadAdapterInput>, a
     analyzeSession(store, result.sessionId, config);
     return result;
   }).immediate();
-}
-
-function realPathOrSelf(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return resolve(path);
-  }
 }
 
 function doctorCheck(label: string, ok: boolean, detail: string, level: "error" | "warn" = "warn") {

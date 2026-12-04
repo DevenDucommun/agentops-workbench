@@ -482,6 +482,7 @@ function normalizeToolUse(block: ClaudeContentBlock, results: ToolResults): RawE
       type: "file_edit",
       source: "claude-code",
       toolName: name,
+      toolUseId: typeof block.id === "string" ? block.id : undefined,
       path,
       operation: name.toLowerCase(),
       toolInput: input,

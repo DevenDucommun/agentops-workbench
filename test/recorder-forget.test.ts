@@ -483,3 +483,250 @@ test("forget names its search scope when another directory still has a restored 
   expect(result.stdout).toContain(`Store paths checked:\n- ${mainStore}\n- ${subStore}\n`);
   expect(sessionCount(subStore, COMMIT)).toBe(0);
 });
+
+test("a capped spool keeps its recorded identity and forget removes its stored session", async () => {
+  const { repo, stateDir, env } = await recordedRepo();
+  const dir = join(stateDir, "spool");
+  const id = "capped-session";
+  const result = appendHookPayload(dir, { session_id: id, hook_event_name: "Stop", last_assistant_message: "sample" }, { maxRecordBytes: 64 });
+  if (!result.ok) throw Error(result.detail);
+  const { ingestSpoolFile } = await import("../src/recorder/ingest");
+  const imported = ingestSpoolFile(result.path, { repoRoot: repo });
+  expect(imported.sessionId).toBe(id);
+  expect((await runRecorderCommand(["forget", id], { cwd: repo, env })).exitCode).toBe(0);
+  const store = openStore(join(repo, ".agentops", "agentops.db"));
+  expect(getEventChain(store, imported.sessionId)).toHaveLength(0);
+  store.db.close();
+});
+
+test("generated spool names, redaction placeholders and sensitive ids identify separate sessions", async () => {
+  const { repo, stateDir, env } = await recordedRepo();
+  const dir = join(stateDir, "spool");
+  const address = ["fixture", "example.test"].join("@");
+  const key = ["sk", "example".repeat(4)].join("-");
+  const { ingestSpoolFile } = await import("../src/recorder/ingest");
+  const imported = new Map<string, string>();
+  const placeholder = "[REDACTED:email]";
+  const original = [address, key, "session with spaces"];
+  for (const id of original) {
+    const result = appendHookPayload(dir, { session_id: id, hook_event_name: "Stop" });
+    if (!result.ok) throw Error(result.detail);
+    imported.set(id, ingestSpoolFile(result.path, { repoRoot: repo }).sessionId);
+    if (id !== original[2]) {
+      expect(result.path).not.toContain(id);
+      expect(readFileSync(result.path, "utf8")).not.toContain(id);
+    }
+  }
+  const generated = spoolPath(dir, original[2])!.split("/").at(-1)!.replace(/\.jsonl$/, "");
+  for (const id of [placeholder, generated]) {
+    expect((await runRecorderCommand(["forget", id], { cwd: repo, env })).exitCode).toBe(0);
+    const result = appendHookPayload(dir, { session_id: id, hook_event_name: "Stop" });
+    if (!result.ok) throw Error(result.detail);
+    expect(result.seq).toBe(1);
+    imported.set(id, ingestSpoolFile(result.path, { repoRoot: repo }).sessionId);
+    expect((await runRecorderCommand(["forget", id], { cwd: repo, env })).exitCode).toBe(0);
+  }
+  expect(new Set(imported.values()).size).toBe(imported.size);
+  for (const id of original) {
+    const store = openStore(join(repo, ".agentops", "agentops.db"));
+    expect(getEventChain(store, imported.get(id)!)).toHaveLength(1);
+    store.db.close();
+    expect(existsSync(spoolPath(dir, id)!)).toBe(true);
+    expect((await runRecorderCommand(["forget", id], { cwd: repo, env })).exitCode).toBe(0);
+    const after = openStore(join(repo, ".agentops", "agentops.db"));
+    expect(getEventChain(after, imported.get(id)!)).toHaveLength(0);
+    after.db.close();
+  }
+});
+
+test("a suspended deletion keeps its lock, suppresses sidecars, and releases its lease on process death", async () => {
+  const { repo, stateDir, env } = await recordedRepo();
+  const { Database } = await import("bun:sqlite");
+  const { createHookDelivery } = await import("../src/recorder/delivery");
+  const { ingestSpoolFile } = await import("../src/recorder/ingest");
+  const dir = join(stateDir, "spool");
+  const path = spoolPath(dir, COMMIT)!;
+  const input = { session_id: COMMIT, hook_event_name: "Stop" };
+  const before = readSpool(path).records.length;
+  const holder = new Database(join(repo, ".agentops", "agentops.db"));
+  holder.exec("BEGIN IMMEDIATE");
+  const child = Bun.spawn([process.execPath, join(import.meta.dir, "..", "src", "main.ts"), "recorder", "forget", COMMIT],
+    { cwd: repo, env: { ...process.env, ...env }, stdout: "ignore", stderr: "ignore" });
+  const ticket = createHookDelivery(dir, COMMIT);
+  try {
+    const deadline = Date.now() + 2000;
+    while (!readdirSync(dir).some((name) => name.startsWith("forgotten-")) && Date.now() < deadline) await Bun.sleep(5);
+    expect(existsSync(join(path + ".lock", "generation"))).toBe(true);
+    process.kill(child.pid, "SIGSTOP");
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(path + ".lock", old, old);
+    for (const opts of [{}, { deliveryTicket: ticket.ticket }]) {
+      expect(appendHookPayload(dir, input, opts).ok).toBe(false);
+      expect(readSpool(path).records.length).toBe(before);
+      expect(existsSync(path.replace(/\.jsonl$/, ".errors.jsonl"))).toBe(false);
+    }
+  } finally {
+    child.kill("SIGKILL");
+    await child.exited;
+    ticket.close();
+    holder.close();
+  }
+  const recovered = appendHookPayload(dir, input);
+  expect(recovered).toMatchObject({ ok: true, seq: before + 1 });
+  expect(ingestSpoolFile(path, { repoRoot: repo }).sessionId).toBe(COMMIT);
+  expect((await runRecorderCommand(["forget", COMMIT], { cwd: repo, env })).exitCode).toBe(0);
+  expect(existsSync(path)).toBe(false);
+  expect(appendHookPayload(dir, input)).toMatchObject({ ok: true, seq: 1 });
+}, 10_000);
+
+test("legacy capped rows and owned legacy spool names are removable without deleting the shared placeholder", async () => {
+  const { repo, stateDir, env } = await recordedRepo();
+  const { sha256 } = await import("../src/redaction");
+  const { fallbackSessionId } = await import("../src/parser");
+  const { defaultConfig } = await import("../src/config");
+  const { buildSpoolRecord } = await import("../src/recorder/spool");
+  const { chainEvents } = await import("../src/eventChain");
+  const { parseClaudeHooksJsonl } = await import("../src/claudeHooks");
+  const { ingestTranscript } = await import("../src/store");
+  const dir = join(stateDir, "spool");
+  const database = join(repo, ".agentops", "agentops.db");
+  const address = ["a", "example.test"].join("@");
+  const id = ["sk", "fixture".repeat(4)].join("-");
+  const legacy = (raw: string) => {
+    const name = raw === id ? raw : "sid-" + sha256(raw).slice(0, 32);
+    const path = join(dir, name + ".jsonl");
+    const record = { ...buildSpoolRecord({ session_id: raw, hook_event_name: "Stop" }), truncated: true, payload: { omitted: "payload" } };
+    const content = JSON.stringify(chainEvents(raw, [record])[0]) + "\n";
+    writeFileSync(path, content);
+    const transcript = parseClaudeHooksJsonl(path, content, defaultConfig);
+    transcript.session.id = fallbackSessionId(path, content, "claude-hooks-session");
+    const store = openStore(database);
+    ingestTranscript(store, transcript, defaultConfig);
+    store.db.close();
+    return { path, name, fallback: transcript.session.id };
+  };
+  const ambiguousId = "two owners";
+  const ambiguous = legacy(ambiguousId);
+  const saved = readFileSync(ambiguous.path, "utf8");
+  writeFileSync(ambiguous.path, saved + JSON.stringify({ eventId: "other:2", seq: 2 }) + "\n");
+  expect((await runRecorderCommand(["forget", ambiguousId], { cwd: repo, env }))).toMatchObject({
+    exitCode: 1, stderr: expect.stringContaining("ownership is ambiguous")
+  });
+  expect(existsSync(ambiguous.path)).toBe(true);
+  const email = legacy(address);
+  const secret = legacy(id);
+  const db = openStore(database);
+  const shared = "[REDACTED:email]";
+  db.db.query("INSERT INTO sessions(id, source_path, ingested_at) VALUES (?, ?, ?)").run(shared, "legacy.jsonl", "2020-01-01");
+  db.db.close();
+  for (const alias of [shared, email.name]) {
+    expect((await runRecorderCommand(["forget", alias], { cwd: repo, env })).exitCode).toBe(0);
+    expect(existsSync(email.path)).toBe(true);
+  }
+  for (const [raw, item] of [[address, email], [id, secret]] as const) {
+    expect((await runRecorderCommand(["forget", raw], { cwd: repo, env })).exitCode).toBe(0);
+    expect(existsSync(item.path)).toBe(false);
+    const store = openStore(database);
+    expect(getEventChain(store, item.fallback)).toHaveLength(0);
+    expect(store.db.query("SELECT id FROM sessions WHERE id = ?").get(shared)).toEqual({ id: shared });
+    store.db.close();
+  }
+});
+
+test("an audit keeps the canonical spool identity across unlink and a changed symlink", async () => {
+  const { repo, stateDir, env } = await recordedRepo();
+  const { loadAdapterInput } = await import("../src/adapters");
+  const { isForgotten, spoolGeneration } = await import("../src/recorder/spool");
+  const dir = join(stateDir, "spool");
+  const path = spoolPath(dir, COMMIT)!;
+  const link = join(repo, "capture.jsonl");
+  symlinkSync(path, link);
+  const alias = join(dir, COMMIT.toUpperCase() + ".jsonl");
+  const inputs = [loadAdapterInput(link)];
+  if (existsSync(alias)) inputs.push(loadAdapterInput(alias));
+  expect((await runRecorderCommand(["forget", COMMIT], { cwd: repo, env })).exitCode).toBe(0);
+  rmSync(link);
+  symlinkSync(spoolPath(dir, CLEAN)!, link);
+  for (const input of inputs) {
+    expect(input.canonicalPath).toBe(path);
+    expect(isForgotten(input.canonicalPath!, spoolGeneration(input.content)!)).toBe(true);
+  }
+});
+
+test("an in-flight pre-upgrade session retains one chain through SessionEnd and forget", async () => {
+  const { repo, stateDir, env } = await recordedRepo();
+  const dir = join(stateDir, "spool");
+  const { sha256 } = await import("../src/redaction");
+  const { chainEvents, checkChain } = await import("../src/eventChain");
+  const { createHookDelivery } = await import("../src/recorder/delivery");
+  const { buildSpoolRecord, recordedSessionId } = await import("../src/recorder/spool");
+  for (const id of ["abc_def", ["sk", "sample".repeat(5)].join("-")]) {
+    const sensitive = recordedSessionId(id) !== id;
+    const oldName = sensitive ? id : "sid-" + sha256(id).slice(0, 32);
+    const legacy = join(dir, oldName + ".jsonl");
+    const canonical = spoolPath(dir, id)!;
+    const first = chainEvents(id, [buildSpoolRecord({ session_id: id, cwd: repo, hook_event_name: "SessionStart" })])[0];
+    const prefix = JSON.stringify(first) + "\n";
+    writeFileSync(legacy, prefix);
+    // Simulate an older process holding only the original spool lock.
+    writeFileSync(legacy + ".lock", String(process.pid));
+    try {
+      expect(appendHookPayload(dir, { session_id: id, hook_event_name: "Stop" }, { lockTimeoutMs: 10 })).toMatchObject({ ok: false, reason: "lock-timeout" });
+      expect(existsSync(canonical)).toBe(false);
+      expect(readFileSync(legacy, "utf8")).toBe(prefix);
+      expect(existsSync(legacy.replace(/\.jsonl$/, ".errors.jsonl"))).toBe(false);
+      expect(existsSync(canonical.replace(/\.jsonl$/, ".errors.jsonl"))).toBe(true);
+    } finally {
+      rmSync(legacy + ".lock");
+    }
+    const ticket = createHookDelivery(dir, id);
+    try {
+      const prompt = { session_id: id, cwd: repo, hook_event_name: "UserPromptSubmit", prompt: "record before finishing" };
+      for (let attempt = 0; attempt < 2; attempt++)
+        expect(appendHookPayload(dir, prompt, { deliveryTicket: ticket.ticket })).toMatchObject({ ok: true, seq: 2, path: canonical });
+    } finally {
+      ticket.close();
+    }
+    const end = handleHook("SessionEnd", JSON.stringify({ session_id: id, cwd: repo }), { stateDir });
+    expect(end).toMatchObject({ recorded: true, seq: 3, spoolFile: canonical });
+    await ingestAfterSessionEnd(end, stateDir);
+    const rows = readSpool(canonical).records;
+    expect(checkChain(rows)).toMatchObject({ status: "valid", count: 3 });
+    expect(rows[0].hash).toBe(first.hash);
+    const text = readFileSync(canonical, "utf8");
+    expect(readFileSync(legacy, "utf8")).toBe(text);
+    if (sensitive) expect(text.slice(prefix.length)).not.toContain(id);
+    const db = openStore(join(repo, ".agentops", "agentops.db"));
+    expect(getEventChain(db, recordedSessionId(id)).map((event) => event.seq)).toEqual([1, 2, 3]);
+    db.db.close();
+    expect((await runRecorderCommand(["forget", id], { cwd: repo, env })).exitCode).toBe(0);
+    expect(existsSync(legacy)).toBe(false);
+    expect(existsSync(canonical)).toBe(false);
+  }
+});
+
+test("an old spool with a colliding filename stays with its owner during an upgrade", async () => {
+  const { repo, stateDir, env } = await recordedRepo();
+  const dir = join(stateDir, "spool");
+  const { sha256 } = await import("../src/redaction");
+  const { chainEvents } = await import("../src/eventChain");
+  const { buildSpoolRecord } = await import("../src/recorder/spool");
+  const { createHookDelivery } = await import("../src/recorder/delivery");
+  const owner = "abc_def";
+  const alias = "sid-" + sha256(owner).slice(0, 32);
+  const legacy = join(dir, alias + ".jsonl");
+  const first = chainEvents(owner, [buildSpoolRecord({ session_id: owner, cwd: repo, hook_event_name: "SessionStart" })])[0];
+  const original = JSON.stringify(first) + "\n";
+  writeFileSync(legacy, original);
+  expect(appendHookPayload(dir, { session_id: alias, hook_event_name: "Stop" })).toMatchObject({ ok: true, seq: 1 });
+  expect(readFileSync(legacy, "utf8")).toBe(original);
+  const delayed = createHookDelivery(dir, owner);
+  try {
+    expect((await runRecorderCommand(["forget", owner], { cwd: repo, env })).exitCode).toBe(0);
+    expect(appendHookPayload(dir, { session_id: owner, hook_event_name: "Stop" }, { deliveryTicket: delayed.ticket }).ok).toBe(false);
+    expect(existsSync(spoolPath(dir, owner)!)).toBe(false);
+    expect(readSpool(spoolPath(dir, alias)!).records).toHaveLength(1);
+  } finally {
+    delayed.close();
+  }
+});

@@ -4,7 +4,7 @@ import type { AgentOpsConfig } from "./config";
 import { fallbackSessionId } from "./parser";
 import { redactValue } from "./redaction";
 import { findRepositoryRoots } from "./recorder/enrollment";
-import { buildSpoolRecord, RECORDER_ERROR_TYPE, SPOOL_RECORD_TYPE } from "./recorder/spool";
+import { buildSpoolRecord, recordedSessionId, RECORDER_ERROR_TYPE, SPOOL_RECORD_TYPE } from "./recorder/spool";
 import type { ParsedTranscript, RawEvent, SessionRecord } from "./types";
 
 // `claude-hooks` adapter (forensic recorder spec R1.6): turns a recorder spool
@@ -92,7 +92,15 @@ export function parseClaudeHooksJsonl(sourcePath: string, content: string, confi
   // fallback hashes the content as the other adapters do, so two captures that
   // share a file name stay separate sessions and replaying one stays idempotent.
   const sessionId =
-    records.map((r) => r.payload?.session_id).find((v): v is string => typeof v === "string") ??
+    records.map((r) => {
+      if (typeof r.sessionId === "string") return r.sessionId;
+      // Older recorder chains retain the original ID in the event UID even
+      // when truncation or redaction removed its value from the payload.
+      const suffix = `:${r.seq}`;
+      if (typeof r.seq === "number" && typeof r.eventId === "string" && r.eventId.endsWith(suffix))
+        return recordedSessionId(r.eventId.slice(0, -suffix.length));
+      return r.payload?.session_id;
+    }).find((v): v is string => typeof v === "string" && v.length > 0) ??
     fallbackSessionId(sourcePath, content, "claude-hooks-session");
   // Agent tool results name the subagent they ran; events inside it point back at that call.
   const parentByAgent = new Map<string, string>();
