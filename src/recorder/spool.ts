@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { eventHash, eventIdFor } from "../eventChain";
@@ -72,21 +72,30 @@ export function spoolFileName(sessionId: string): string | null {
   return plain && recordedSessionId(sessionId) === sessionId ? `${sessionId}.jsonl` : `sid~${sha256(sessionId).slice(0, 32)}.jsonl`;
 }
 
-/** Return an old-style spool only when every chain record identifies this original ID. */
-export function legacySpoolPath(dir: string, sessionId: string): string | undefined {
+/** Exact pre-upgrade name, if still present. */
+export function existingLegacyPath(dir: string, sessionId: string): string | undefined {
   const name = /^[A-Za-z0-9-]{1,64}$/.test(sessionId) ? `${sessionId}.jsonl` : `sid-${sha256(sessionId).slice(0, 32)}.jsonl`;
   if (name === spoolFileName(sessionId)) return;
   const path = join(dir, name);
   try {
-    if (basename(realpathSync.native(path)) !== name) return;
+    if (!lstatSync(path).isFile() || basename(realpathSync.native(path)) !== name) return;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
+  return path;
+}
+
+/** Return an old-style spool only when every chain record identifies this original ID. */
+export function legacySpoolPath(dir: string, sessionId: string): string | undefined {
+  const path = existingLegacyPath(dir, sessionId);
+  if (!path) return;
   // A missing, unreadable, or mixed historical spool cannot supply proof
   // of exclusive ownership. Propagate read errors so removal cannot claim success.
   const { records, invalidLines } = parseSpool(readFileSync(path, "utf8"));
-  const matches = records.filter((r) => typeof r.seq === "number" && r.eventId === eventIdFor(sessionId, r.seq)).length;
+  const storedId = recordedSessionId(sessionId);
+  const matches = records.filter((r) => typeof r.seq === "number" &&
+    (r.eventId === eventIdFor(sessionId, r.seq) || (r.sessionId === storedId && r.eventId === eventIdFor(storedId, r.seq)))).length;
   if (!records.length || (matches > 0 && (matches !== records.length || invalidLines.length)))
     throw new Error("Legacy spool ownership is ambiguous. Inspect the local spool before removing it manually");
   if (matches) return path;
@@ -173,20 +182,41 @@ export function appendRecord(dir: string, sessionId: string, record: RawEvent, o
     return { ok: false, reason: "write-failed", detail: `mkdir: ${message(error)}` };
   }
 
+  // New writers take the canonical lock first. An older writer uses only its
+  // historical lock, so both versions serialize on that lock while the old
+  // name exists. Ownership is verified once before publishing a hard link.
+  const append = (delivery?: Delivery): AppendResult => {
+    const write = () => appendLocked(path, sessionId, delivery ? { ...record, deliveryId: delivery.id } : record, settings.maxRecordBytes, delivery);
+    const legacy = existingLegacyPath(dir, sessionId);
+    if (!legacy) return write();
+    const locked = withSpoolFileLock(legacy, () => {
+      const old = statSync(legacy, { bigint: true, throwIfNoEntry: false });
+      if (!old) return write();
+      const current = statSync(path, { bigint: true, throwIfNoEntry: false });
+      if (current?.dev === old.dev && current.ino === old.ino) return write();
+      if (legacySpoolPath(dir, sessionId)) {
+        if (current) throw new Error("Both recorder spool names contain independent chains. Review the two spools before continuing.");
+        linkSync(legacy, path);
+      }
+      return write();
+    }, settings);
+    if (locked.ok) return locked.value;
+    if (locked.reason === "forgetting") return { ok: false, reason: "lock-timeout", detail: locked.detail };
+    return fail(dir, sessionId, locked.reason === "lock-timeout" ? "lock-timeout" : "write-failed", locked.detail);
+  };
   try {
     if (options.deliveryTicket !== undefined) {
       // Keep SQLite out of the ordinary hook startup path.
       const { withDelivery, ExpiredDelivery } = require("./delivery") as typeof import("./delivery");
       try {
-        return withDelivery(dir, path, options.deliveryTicket, sessionId, settings.lockTimeoutMs, (delivery) =>
-          appendLocked(path, sessionId, { ...record, deliveryId: delivery.id }, settings.maxRecordBytes, delivery));
+        return withDelivery(dir, path, options.deliveryTicket, sessionId, settings.lockTimeoutMs, append);
       } catch (error) {
         // A late retry must not recreate even the error sidecar after forget.
         if (error instanceof ExpiredDelivery) return { ok: false, reason: "write-failed", detail: error.message };
         throw error;
       }
     }
-    const locked = withSpoolFileLock(path, () => appendLocked(path, sessionId, record, settings.maxRecordBytes), settings);
+    const locked = withSpoolFileLock(path, () => append(), settings);
     if (locked.ok) return locked.value;
     if (locked.reason === "forgetting") return { ok: false, reason: "lock-timeout", detail: locked.detail };
     return fail(dir, sessionId, locked.reason === "lock-timeout" ? "lock-timeout" : "write-failed", locked.detail);

@@ -180,7 +180,12 @@ Pass the session id as
 Claude Code reports it, spelled exactly; forget matches it exactly. An id that
 matches a redaction rule uses a distinct hash-based store ID and spool name.
 Pass the original Claude session ID to forget. Spool filenames outside the
-plain-ID format use `sid~<hash>.jsonl`. Forget also checks older spool names
+plain-ID format use `sid~<hash>.jsonl`. When an active session already has
+an owned pre-upgrade spool, the first upgraded hook links the new name to
+the same file. Both names show the complete chain, and mixed-version
+writers share the original append lock. Older bytes and filenames remain
+private historical data. New records and error files use the current ID
+and privacy rules. Forget checks both names
 and matches older content-derived rows using the original spool's first event
 hash. Legacy rows shared under a redaction placeholder cannot identify a single
 session. To remove those rows, reset the store and re-import the spools to keep.
