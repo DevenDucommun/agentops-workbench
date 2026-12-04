@@ -34,6 +34,7 @@ stream:
   The ledger links each claim about tests, lint, typecheck and builds
   to the run that supports or contradicts it, in the CLI, the PR comment, the
   dashboard and the [GitHub Action](#github-action).
+  PR reports list changed filenames, recorded command exit codes, and the number of repeated privacy notices.
   For Codex sessions, `agentops look` and `agentops save report` count completed edits,
   distinct changed paths, and verification runs.
   For Claude Code sessions, the ledger recognizes a passing `bun test 2>&1`
@@ -85,8 +86,8 @@ agentops recorder enable
 
 When a Claude Code session in that repository ends, it appears in
 `agentops sessions`, with no wrapper command. `agentops recorder status`
-reports whether recording is enabled for the current repository and whether
-the plugin is installed.
+shows repository enrollment, plugin installation, and the user and checkout settings
+that control plugin enablement.
 See the [recorder guide](docs/RECORDER.md).
 
 ## Review a run
