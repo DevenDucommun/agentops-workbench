@@ -43,7 +43,8 @@ if [ -d "${INSTALL_DIR}/agentops" ]; then
   echo "Cannot install over a directory: ${INSTALL_DIR}/agentops" >&2
   exit 1
 fi
-tmp="$(mktemp)"
+# An explicit template: macOS mktemp ignores TMPDIR without one.
+tmp="$(mktemp "${TMPDIR:-/tmp}/agentops-install.XXXXXX")"
 trap 'rm -f "$tmp"' 0
 echo "Downloading ${asset} (${tag})..."
 curl -fSL "$url" -o "$tmp"
@@ -57,3 +58,31 @@ else
 fi
 
 echo "Installed. Run: agentops --help"
+
+# Warn when PATH resolves `agentops` somewhere else: an older copy earlier on
+# PATH would keep running, including in recorder hooks, which use PATH unless
+# AGENTOPS_BIN is set.
+# `-ef` compares the files themselves, so a symlink to the new binary, a
+# trailing slash or a relative PATH entry (which dash reports as relative)
+# does not count as another copy.
+resolved="$(command -v agentops 2>/dev/null || true)"
+if [ -n "$resolved" ] && [ -f "$resolved" ] && ! [ "$resolved" -ef "${INSTALL_DIR}/agentops" ]; then
+  case "$resolved" in
+    /*) ;;
+    *) resolved="$(pwd -P)/${resolved}" ;;
+  esac
+  other_dir="$(dirname "$resolved")"
+  # Shell-quote a path for the copy-paste commands below.
+  quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+  # printf, not echo: dash's echo expands backslashes, so a path such as
+  # team\tools would print with a tab and the commands would name the wrong place.
+  {
+    printf '\n'
+    printf '%s\n' "Warning: \`agentops\` on your PATH is ${resolved}, not ${INSTALL_DIR}/agentops."
+    printf '%s\n' "That copy runs instead of the one just installed, including in Claude Code recorder hooks"
+    printf '%s\n' "(which use PATH unless AGENTOPS_BIN is set). To fix it, do one of:"
+    printf '%s\n' "  - remove the other copy: rm $(quote "$resolved")"
+    printf '%s\n' "  - put ${INSTALL_DIR} before ${other_dir} on your PATH"
+    printf '%s\n' "  - reinstall there: curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | AGENTOPS_INSTALL_DIR=$(quote "$other_dir") sh"
+  } >&2
+fi
