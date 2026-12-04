@@ -174,7 +174,7 @@ async function forgetSession(sessionId: string, stores: string[], spoolDir: stri
   // the same moment would otherwise recreate the spool mid-chain after it was
   // deleted. A held lock is never reclaimed, however old (a slow writer may still
   // be running); forget waits briefly, then gives up and deletes nothing.
-  let locked: ReturnType<typeof withRecorderLocks<{ removed: string[]; partial: boolean }>>;
+  let locked: ReturnType<typeof withRecorderLocks<{ removed: string[]; warning?: string }>>;
   try {
     const spool = spoolPath(spoolDir, sessionId) as string;
     const recovery = recoverySpool(spool);
@@ -263,7 +263,10 @@ async function forgetSession(sessionId: string, stores: string[], spoolDir: stri
         rmSync(file, { force: true });
         removed.push(file);
       }
-      return { removed, partial };
+      if (!partial) return { removed };
+      const errors = spool.replace(/\.jsonl$/, ".errors.jsonl");
+      const sidecar = present.has(basename(errors)) ? ` Retained recorder errors: ${errors}.` : "";
+      return { removed, warning: `Legacy spool ownership is ambiguous. The earlier spool and historical session rows remain for manual review.${sidecar}\n` };
     });
   } catch (error) {
     // Listing, reading and the store delete fail before anything is removed; run
@@ -280,13 +283,12 @@ async function forgetSession(sessionId: string, stores: string[], spoolDir: stri
       exitCode: 1
     };
   }
-  const { removed, partial } = locked.value;
+  const { removed, warning } = locked.value;
   const result = removed.length
     ? `Removed:\n${removed.map((item) => `- ${item}`).join("\n")}`
     : `Nothing recorded for session ${sessionId} in the checked locations.`;
   const checked = stores.map((store) => `- ${store}`).join("\n");
-  const retained = partial ? "Legacy spool ownership is ambiguous. The earlier spool and historical session rows remain for manual review.\n" : undefined;
-  return { stdout: `${result}\nStore paths checked:\n${checked}\nSpool directory checked: ${spoolDir}\n`, stderr: retained, exitCode: partial ? 1 : 0 };
+  return { stdout: `${result}\nStore paths checked:\n${checked}\nSpool directory checked: ${spoolDir}\n`, stderr: warning, exitCode: warning ? 1 : 0 };
 }
 
 /** How long forget waits for a hook to finish appending before giving up. */

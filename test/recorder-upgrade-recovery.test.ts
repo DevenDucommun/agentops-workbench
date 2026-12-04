@@ -60,7 +60,15 @@ for (const damage of ["torn tail", "mixed owners"]) {
       if (damage === "mixed owners") expect(() => ingestSpoolFile(f.legacy, { repoRoot: f.repo })).toThrow("multiple sessions");
       const restored = join(f.repo, "restored.db");
       ingestSpoolFile(recoverySpool(f.canonical), { repoRoot: f.repo, dbPath: restored });
+      const errors = f.canonical.replace(/\.jsonl$/, ".errors.jsonl");
+      if (damage === "torn tail") writeFileSync(errors, "historical diagnostic\n");
       const result = await f.forget();
+      if (damage === "torn tail") {
+        expect(result.stderr).toContain(errors);
+        expect(readFileSync(errors, "utf8")).toBe("historical diagnostic\n");
+      } else {
+        expect(result.stderr).not.toContain(errors);
+      }
       expect(result.exitCode).toBe(1);
       expect(result.stderr).toContain("remain for manual review");
       expect(readFileSync(f.legacy, "utf8")).toBe(historical);
