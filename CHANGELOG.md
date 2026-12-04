@@ -1,5 +1,15 @@
 # Changelog
 
+## v3.4.5
+
+- The installer creates a missing user install directory. The macOS and Linux x64 binaries use the baseline x64 compiler targets, and the Linux binary runs in an emulated amd64 Debian container.
+- Imports preserve distinct session IDs and changed paths that start with a Unicode byte-order mark. Invalid UTF-8 artifacts are rejected before import. Git-backed reports surface unreadable repository metadata.
+- Explicitly configured verification commands count toward the quality gate. Retry warnings use recorded invocation and edit completion times. Older Codex stores with an ambiguous decline explain how to recover the missing evidence.
+- The preview recorder preserves active sessions across upgrades when it can verify the legacy spool and the filesystem supports hard links. Session removal protects concurrent writes, and linked worktrees can disable raw payload storage in the shared database.
+- The dashboard opens without requesting a missing favicon.
+
+The recorder remains in preview. Hook latency can exceed the 50 ms p95 target. Damaged legacy spools and filesystems without hard-link support can require manual recovery during an upgrade.
+
 ## v3.4.4
 
 - `agentops recorder status` and `recorder enable` show the recorder plugin’s installation scope, user enablement setting, and checkout overrides. This helps diagnose missed captures when a launcher reads only user settings.
