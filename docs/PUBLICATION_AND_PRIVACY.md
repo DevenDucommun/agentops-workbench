@@ -138,7 +138,7 @@ metadata) can reach the SQLite store when `privacy.storeRawPayload` is
 | Recorder errors | `<state>/spool/<session-id>.errors.jsonl` |
 | Imported sessions | `$AGENTOPS_DB` when set, else `<repository>/.agentops/agentops.db` |
 
-The spool directory also contains a SQLite file used to serialize deletions.
+The spool directory also contains a SQLite file used to serialize deletions and retryable writes on volumes without hard links.
 It carries no session data.
 
 `<state>` is `$AGENTOPS_STATE_DIR`, else `$XDG_STATE_HOME/agentops`, else
@@ -185,7 +185,22 @@ an owned pre-upgrade spool, the first upgraded hook links the new name to
 the same file. Both names show the complete chain, and mixed-version
 writers share the original append lock. Older bytes and filenames remain
 private historical data. New records and error files use the current ID
-and privacy rules. Forget checks both names
+and privacy rules. On a filesystem without hard links, the recorder appends
+to the verified historical file under its original lock. Both writers still
+share the complete chain.
+
+When damaged or mixed records prevent the recorder from establishing ownership,
+new hooks start a separate `*.recovery.jsonl` spool. Its distinct SQLite
+session preserves any previously imported history. `look`, reports and the
+dashboard flag the incomplete history as `recorder-history-gap`. The original
+spool stays available for local inspection. Once recovery starts, later hooks
+continue that recovery session even if the historical file is moved.
+Forget using the original Claude session ID. When historical ownership remains
+ambiguous, forget removes the separate recovery evidence and returns a nonzero
+status identifying the retained historical data. A mixed-session artifact must
+be separated by verified ownership before manual import.
+
+For an intact historical file, forget checks both names
 and matches older content-derived rows using the original spool's first event
 hash. Legacy rows shared under a redaction placeholder cannot identify a single
 session. To remove those rows, reset the store and re-import the spools to keep.

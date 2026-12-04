@@ -41,6 +41,11 @@ export function analyzeSession(store: Store, sessionId: string, config: AgentOps
   const events = getEvents(store, sessionId);
   const session = getSession(store, sessionId);
 
+  if (session?.source_adapter === "claude-hooks" && /^recorder~recovery~[0-9a-f]{64}$/.test(sessionId)) {
+    flags.push({ eventId: null, severity: "high", category: "recorder-history-gap",
+      message: "Incomplete recorder history. These events were captured separately because the earlier spool could not be safely joined." });
+  }
+
   if (session?.source_adapter === "forensic-text") {
     flags.push({
       eventId: null,

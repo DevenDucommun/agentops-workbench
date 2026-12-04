@@ -91,17 +91,17 @@ export function parseClaudeHooksJsonl(sourcePath: string, content: string, confi
   // A record capped for size can lose payload.session_id. Without any id, the
   // fallback hashes the content as the other adapters do, so two captures that
   // share a file name stay separate sessions and replaying one stays idempotent.
-  const sessionId =
-    records.map((r) => {
-      if (typeof r.sessionId === "string") return r.sessionId;
-      // Older recorder chains retain the original ID in the event UID even
-      // when truncation or redaction removed its value from the payload.
-      const suffix = `:${r.seq}`;
-      if (typeof r.seq === "number" && typeof r.eventId === "string" && r.eventId.endsWith(suffix))
-        return recordedSessionId(r.eventId.slice(0, -suffix.length));
-      return r.payload?.session_id;
-    }).find((v): v is string => typeof v === "string" && v.length > 0) ??
-    fallbackSessionId(sourcePath, content, "claude-hooks-session");
+  const ids = records.map((r) => {
+    if (typeof r.sessionId === "string") return r.sessionId;
+    // Older recorder chains retain the original ID in the event UID even
+    // when truncation or redaction removed its value from the payload.
+    const suffix = `:${r.seq}`;
+    if (typeof r.seq === "number" && typeof r.eventId === "string" && r.eventId.endsWith(suffix))
+      return recordedSessionId(r.eventId.slice(0, -suffix.length));
+    return r.payload?.session_id;
+  }).filter((v): v is string => typeof v === "string" && v.length > 0);
+  if (new Set(ids).size > 1) throw new Error("Recorder input contains events from multiple sessions. Inspect the original locally before importing.");
+  const sessionId = ids[0] ?? fallbackSessionId(sourcePath, content, "claude-hooks-session");
   // Agent tool results name the subagent they ran; events inside it point back at that call.
   const parentByAgent = new Map<string, string>();
   for (const r of records) {

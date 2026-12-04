@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spoolGeneration, unforget } from "./spool";
 
@@ -28,6 +28,7 @@ function recover(lock: string): void {
     if (spoolGeneration(readFileSync(spool, "utf8")) === generation) unforget(spool, generation);
   }
   rmSync(journal, { force: true });
+  rmSync(join(lock, "writer"), { force: true });
   rmdirSync(lock);
 }
 
@@ -49,7 +50,10 @@ export function recoverAbandonedForgetLock(lock: string): boolean {
   }
 }
 
-export function withForgetLocks<T>(dir: string, paths: string[], waitMs: number, fn: () => T): LockResult<T> {
+// When hard links are unavailable, delivery locks use the same OS-backed
+// lease as forget. Publish a nonempty directory atomically so every hook can
+// distinguish a live writer from deletion, including at process-death boundaries.
+export function withRecorderLocks<T>(dir: string, paths: string[], waitMs: number, fn: () => T, ticketDir?: string): LockResult<T> {
   const deadline = Date.now() + waitMs;
   let db: Database;
   try {
@@ -59,17 +63,23 @@ export function withForgetLocks<T>(dir: string, paths: string[], waitMs: number,
     return { ok: false, reason: (error as { code?: string }).code === "SQLITE_BUSY" ? "lock-timeout" : "lock-failed", detail: String(error) };
   }
   const held: string[] = [];
+  const prepared = ticketDir && join(ticketDir, "prepared-lock");
   try {
     for (const path of paths) {
       const lock = path + ".lock";
       recover(lock);
+      if (prepared) {
+        mkdirSync(prepared, { recursive: true, mode: 0o700 });
+        writeFileSync(join(prepared, "writer"), "", { mode: 0o600 });
+      }
       for (;;) {
         try {
-          mkdirSync(lock, { mode: 0o700 });
+          if (prepared) renameSync(prepared, lock);
+          else mkdirSync(lock, { mode: 0o700 });
           held.push(lock);
           break;
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") return { ok: false, reason: "lock-failed", detail: String(error) };
+          if (!["EEXIST", "ENOTDIR", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) return { ok: false, reason: "lock-failed", detail: String(error) };
           if (Date.now() >= deadline) return { ok: false, reason: "lock-timeout", detail: "session spool is locked" };
           Bun.sleepSync(3);
         }
@@ -79,6 +89,7 @@ export function withForgetLocks<T>(dir: string, paths: string[], waitMs: number,
   } finally {
     try {
       for (const lock of held) {
+        if (prepared) rmSync(join(lock, "writer"), { force: true });
         rmSync(join(lock, "generation"), { force: true });
         rmdirSync(lock);
       }
