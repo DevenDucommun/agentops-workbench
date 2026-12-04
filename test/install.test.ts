@@ -63,6 +63,23 @@ test("the suggested removal command works on a path with a space and an apostrop
   expect(stderr).toContain(`AGENTOPS_INSTALL_DIR='${older.replace("'", "'\\''")}' sh`);
 });
 
+for (const shell of ["sh", "/bin/dash"]) {
+  test.skipIf(!existsSync(shell.startsWith("/") ? shell : "/bin/sh"))(`suggested commands keep a literal backslash in the path (${shell})`, () => {
+    const { root, tools, target, run } = shadowSetup();
+    const older = join(root, "team\\tools");
+    mkdirSync(older);
+    writeFileSync(join(older, "agentops"), "#!/bin/sh\necho old\n");
+    chmodSync(join(older, "agentops"), 0o755);
+    const { stderr } = run([tools, older, target, "/usr/bin", "/bin"].join(":"), target, shell);
+    expect(stderr).toContain(`on your PATH is ${join(older, "agentops")},`);
+    const remove = stderr.split("\n").find((line) => line.includes("remove the other copy: "))?.split("remove the other copy: ")[1];
+    const dir = stderr.match(/AGENTOPS_INSTALL_DIR=(.*) sh$/m)?.[1];
+    expect(spawnSync(shell, ["-c", `printf %s ${dir}`], { encoding: "utf8" }).stdout).toBe(older);
+    expect(spawnSync(shell, ["-c", remove as string]).status).toBe(0);
+    expect(existsSync(join(older, "agentops"))).toBe(false);
+  });
+}
+
 test("no warning when the PATH entry is a symlink to the installed binary", () => {
   const { root, tools, older, target, run } = shadowSetup();
   const links = join(root, "links");

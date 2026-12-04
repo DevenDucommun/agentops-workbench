@@ -74,13 +74,15 @@ if [ -n "$resolved" ] && [ -f "$resolved" ] && ! [ "$resolved" -ef "${INSTALL_DI
   other_dir="$(dirname "$resolved")"
   # Shell-quote a path for the copy-paste commands below.
   quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+  # printf, not echo: dash's echo expands backslashes, so a path such as
+  # team\tools would print with a tab and the commands would name the wrong place.
   {
-    echo ""
-    echo "Warning: \`agentops\` on your PATH is ${resolved}, not ${INSTALL_DIR}/agentops."
-    echo "That copy runs instead of the one just installed, including in Claude Code recorder hooks"
-    echo "(which use PATH unless AGENTOPS_BIN is set). To fix it, do one of:"
-    echo "  - remove the other copy: rm $(quote "$resolved")"
-    echo "  - put ${INSTALL_DIR} before ${other_dir} on your PATH"
-    echo "  - reinstall there: curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | AGENTOPS_INSTALL_DIR=$(quote "$other_dir") sh"
+    printf '\n'
+    printf '%s\n' "Warning: \`agentops\` on your PATH is ${resolved}, not ${INSTALL_DIR}/agentops."
+    printf '%s\n' "That copy runs instead of the one just installed, including in Claude Code recorder hooks"
+    printf '%s\n' "(which use PATH unless AGENTOPS_BIN is set). To fix it, do one of:"
+    printf '%s\n' "  - remove the other copy: rm $(quote "$resolved")"
+    printf '%s\n' "  - put ${INSTALL_DIR} before ${other_dir} on your PATH"
+    printf '%s\n' "  - reinstall there: curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | AGENTOPS_INSTALL_DIR=$(quote "$other_dir") sh"
   } >&2
 fi
