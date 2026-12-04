@@ -575,11 +575,11 @@ function readClaimsLedger(store: Store, sessionId: string, config: AgentOpsConfi
     // Claims are read from both the full final response (events.text, when the
     // store saved one) and the summary, which may be a producer's explicit one.
     .query(
-      `SELECT id, event_uid AS eventUid, ${hasEventText(store) ? "text" : "NULL AS text"}, summary, raw_json AS rawJson FROM events WHERE session_id = $sid AND type = 'final_response' ORDER BY idx DESC LIMIT 1`
+      `SELECT id, event_uid AS eventUid, ${hasEventText(store) ? "text" : "NULL AS text"}, summary, raw_json AS rawJson FROM events WHERE session_id = CAST($sid AS TEXT) AND type = 'final_response' ORDER BY idx DESC LIMIT 1`
     )
-    .get({ $sid: sessionId }) as { id: number; eventUid: string | null; text: string | null; summary: string | null; rawJson: string } | null;
+    .get({ $sid: Buffer.from(sessionId) }) as { id: number; eventUid: string | null; text: string | null; summary: string | null; rawJson: string } | null;
   if (!final) return { sessionId, finalEventRowId: null, finalEventId: null, claims: [] };
-  const rows = store.db.query("SELECT id, idx, event_uid AS eventUid FROM events WHERE session_id = $sid").all({ $sid: sessionId }) as Array<{
+  const rows = store.db.query("SELECT id, idx, event_uid AS eventUid FROM events WHERE session_id = CAST($sid AS TEXT)").all({ $sid: Buffer.from(sessionId) }) as Array<{
     id: number; idx: number; eventUid: string | null;
   }>;
   const steps = new Map(rows.map(row => [row.id, row.idx]));
@@ -588,7 +588,7 @@ function readClaimsLedger(store: Store, sessionId: string, config: AgentOpsConfi
     if (row.eventUid !== null) eventIds.set(row.id, row.eventUid);
   }
   const { resultRowIds, toolNames, eventTypes, hookStartRows, invocationKeys } = getCommandContext(store, sessionId);
-  const adapter = store.db.query("SELECT source_adapter AS sourceAdapter FROM sessions WHERE id = $sid").get({ $sid: sessionId }) as { sourceAdapter: string | null } | null;
+  const adapter = store.db.query("SELECT source_adapter AS sourceAdapter FROM sessions WHERE id = CAST($sid AS TEXT)").get({ $sid: Buffer.from(sessionId) }) as { sourceAdapter: string | null } | null;
   const linkedStatusIsOutcome = adapter?.sourceAdapter === "claude-code-stream-json";
   const commands = getCommands(store, sessionId);
   const unconfirmed = getUnconfirmedFileEvents(store, sessionId);
@@ -675,7 +675,7 @@ export function getCommandContext(store: Store, sessionId: string): CommandConte
       `SELECT call.id AS callRowId, MIN(result.id) AS resultRowId
        FROM events call JOIN events result
          ON result.session_id = call.session_id AND result.tool_use_id = call.tool_use_id AND result.type = 'tool_result' AND result.id > call.id
-       WHERE call.session_id = $sid AND call.type <> 'tool_result' AND call.tool_use_id IS NOT NULL
+       WHERE call.session_id = CAST($sid AS TEXT) AND call.type <> 'tool_result' AND call.tool_use_id IS NOT NULL
          AND NOT EXISTS (
            SELECT 1 FROM events other
            WHERE other.session_id = call.session_id AND other.tool_use_id = call.tool_use_id AND other.type <> 'tool_result'
@@ -683,14 +683,14 @@ export function getCommandContext(store: Store, sessionId: string): CommandConte
          )
        GROUP BY call.id`
     )
-    .all({ $sid: sessionId }) as Array<{ callRowId: number; resultRowId: number }>;
-  const tools = store.db.query("SELECT event_id AS eventId, tool_name AS toolName FROM tool_calls WHERE session_id = $sid AND event_id IS NOT NULL").all({ $sid: sessionId }) as Array<{
+    .all({ $sid: Buffer.from(sessionId) }) as Array<{ callRowId: number; resultRowId: number }>;
+  const tools = store.db.query("SELECT event_id AS eventId, tool_name AS toolName FROM tool_calls WHERE session_id = CAST($sid AS TEXT) AND event_id IS NOT NULL").all({ $sid: Buffer.from(sessionId) }) as Array<{
     eventId: number;
     toolName: string;
   }>;
   const events = store.db.query(`
-    SELECT id, type, tool_use_id AS invocation, agent_id AS agent FROM events WHERE session_id = $sid ORDER BY id
-  `).all({ $sid: sessionId }) as Array<{ id: number; type: string; invocation: string | null; agent: string | null }>;
+    SELECT id, type, tool_use_id AS invocation, agent_id AS agent FROM events WHERE session_id = CAST($sid AS TEXT) ORDER BY id
+  `).all({ $sid: Buffer.from(sessionId) }) as Array<{ id: number; type: string; invocation: string | null; agent: string | null }>;
   const invocationKeys = new Map<number, string>();
   const hookStartRows = new Map<number, number>();
   const pending = new Map<string, number>();

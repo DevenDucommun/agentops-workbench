@@ -149,3 +149,45 @@ describe("process entry", () => {
     });
   }
 });
+
+test("a linked checkout must opt in before raw bodies enter its spool and shared store", async () => {
+  const { root, repo, stateDir } = setup();
+  git(repo, "commit", "--allow-empty", "-qm", "initial");
+  const checkout = join(root, "linked");
+  git(repo, "worktree", "add", "-q", checkout);
+  enrollRepository(repo, stateDir);
+  writeFileSync(join(repo, "agentops.config.json"), JSON.stringify({ privacy: { storeRawPayload: true } }));
+  writeFileSync(join(checkout, "agentops.config.json"), JSON.stringify({ privacy: { storeRawPayload: false } }));
+  const id = "worktree-privacy";
+  const event = handleHook("PostToolUse", payload(checkout, { session_id: id }), { stateDir });
+  if (!event.recorded) throw Error(event.reason);
+  expect(readFileSync(event.spoolFile, "utf8")).not.toContain("1 pass");
+  const end = handleHook("SessionEnd", payload(checkout, { session_id: id, hook_event_name: "SessionEnd" }), { stateDir });
+  const { ingestAfterSessionEnd } = await import("../src/recorder/hook");
+  await ingestAfterSessionEnd(end, stateDir);
+  const { openStore } = await import("../src/store");
+  const store = openStore(join(repo, ".agentops", "agentops.db"));
+  expect(store.db.query("SELECT distinct raw_json FROM events WHERE session_id = ?").all(id)).toEqual([{ raw_json: "" }]);
+  store.db.close();
+});
+
+test("unknown top-level hook fields stay in the spool and stored commit metadata preserves nested fields", async () => {
+  const { repo, stateDir } = setup();
+  enrollRepository(repo, stateDir);
+  writeFileSync(join(repo, "agentops.config.json"), JSON.stringify({ privacy: { storeRawPayload: true } }));
+  const id = "unknown-metadata";
+  const result = handleHook("PostToolUse", payload(repo, { session_id: id, extraFixture: "only-in-spool",
+    tool_response: { gitOperation: { commit: { sha: "a".repeat(40), extraFixture: "in-stored-commit" } } } }), { stateDir });
+  if (!result.recorded) throw Error(result.reason);
+  const spool = readFileSync(result.spoolFile, "utf8");
+  expect(spool).toContain("only-in-spool");
+  expect(spool).toContain("in-stored-commit");
+  const { ingestSpoolFile } = await import("../src/recorder/ingest");
+  ingestSpoolFile(result.spoolFile, { repoRoot: repo });
+  const { openStore } = await import("../src/store");
+  const store = openStore(join(repo, ".agentops", "agentops.db"));
+  const row = store.db.query("SELECT raw_json FROM events WHERE session_id = ?").get(id) as { raw_json: string };
+  expect(row.raw_json).toContain("in-stored-commit");
+  expect(row.raw_json).not.toContain("only-in-spool");
+  store.db.close();
+});

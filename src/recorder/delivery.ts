@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { type BigIntStats, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { sha256 } from "../redaction";
+import { recoverAbandonedForgetLock } from "./forgetLock";
 import { forgottenPath, spoolPath } from "./spool";
 
 export class ExpiredDelivery extends Error {}
@@ -149,6 +150,10 @@ export function withDelivery<T>(spoolDir: string, spoolFile: string, ticket: str
       }
       try {
         const held = statSync(lock, { bigint: true });
+        if (held.isDirectory()) {
+          if (recoverAbandonedForgetLock(lock)) continue;
+          throw new ExpiredDelivery("session is being forgotten");
+        }
         if (held.dev === mine.dev && held.ino === mine.ino) break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;

@@ -256,12 +256,11 @@ What counts:
   in the session file list and inform existing gate checks. They do not count
   as applied edits for either stall signal.
 
-Limit: a rerun counts only if it started after the failure's result was
-recorded. Hook calls with a matching invocation and agent ID use their recorded
-start. For unlinked starts, rows are matched in recorded order. When such runs
-of the same command overlap (a second start before the first result, or interleaved Codex
-start and completion rows), they are not told apart and the rule may miss or
-misreport a retry.
+A rerun counts when the latest outcome available at its recorded start was a
+failure. Claude hooks and Codex item records identify starts by invocation and
+agent. Claude stream calls link to their result, including the result that
+confirms an edit landed. When a capture omits invocation IDs and identical
+starts overlap, the rule skips retries whose start time is ambiguous.
 
 A failing test that is never re-run before a success claim is the ledger's
 `contradicted` verdict above.
@@ -276,6 +275,10 @@ the guardrail worked. Repeated attempts fail the `max-blocked-attempts` gate
 once they exceed `gates.maxBlockedAttempts`. A Codex command start without an
 exit code does not count as observed verification. A declined invocation
 cannot satisfy either the general or a configured required-command check.
+Older Codex imports can lack the invocation IDs that link a start to its
+decline. Re-import the original JSONL with `agentops audit` to recover those
+IDs. If the original evidence is unavailable, an unpaired start still counts
+as a potential execution.
 
 Commands that ran are unchanged: an executed `rm -rf` is still a high
 `destructive-command`. To count blocked commands as if they had run, as v3.2

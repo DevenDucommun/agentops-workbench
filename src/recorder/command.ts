@@ -1,7 +1,8 @@
-import { appendFileSync, existsSync, readdirSync, statSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, statSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { defaultStateDir, enrolledRepository, enrollRepository, findRepositoryRoots, unenrollRepository } from "./enrollment";
-import { forgottenPath, spoolGeneration, spoolPath, unforget, withSpoolLock } from "./spool";
+import { withForgetLocks } from "./forgetLock";
+import { forgottenPath, legacySpoolPath, recordedSessionId, spoolGeneration, spoolPath, unforget } from "./spool";
 
 // `agentops recorder enable|disable|status|forget` (spec R1.7). Dispatched from
 // src/main.ts like `hook`, so it works in the release binary and `bun run
@@ -173,32 +174,49 @@ async function forgetSession(sessionId: string, stores: string[], spoolDir: stri
   // the same moment would otherwise recreate the spool mid-chain after it was
   // deleted. A held lock is never reclaimed, however old (a slow writer may still
   // be running); forget waits briefly, then gives up and deletes nothing.
-  let locked: ReturnType<typeof withSpoolLock<string[]>>;
+  let locked: ReturnType<typeof withForgetLocks<string[]>>;
   try {
-  locked = withSpoolLock(
-    spoolDir,
-    sessionId,
-    () => {
+    const spool = spoolPath(spoolDir, sessionId) as string;
+    const legacy = legacySpoolPath(spoolDir, sessionId);
+    const paths = legacy ? [spool, legacy] : [spool];
+    locked = withForgetLocks(spoolDir, paths, FORGET_LOCK_TIMEOUT_MS, () => {
       const removed: string[] = [];
-      const spool = spoolPath(spoolDir, sessionId) as string;
       // Exact names only: on a case-insensitive volume another spelling of the id
       // would otherwise reach this session's spool while SQLite matches exactly.
       const present = existingExactly(spoolDir);
-      const spoolExists = present.has(basename(spool));
+      // Revalidate legacy ownership after locking the old name.
+      const owned = paths.filter((path) => path === spool || path === legacySpoolPath(spoolDir, sessionId));
       // Record the generation being removed before the rows go: an import of it
       // that is already running checks this inside its write transaction, so it
       // either commits before the delete below or stores nothing.
-      const generation = spoolExists ? spoolGeneration(readFileSync(spool, "utf8")) : null;
-      if (generation !== null) appendFileSync(forgottenPath(spool), `${generation}\n`, { mode: 0o600 });
+      const generations = new Map<string, string>();
+      const cappedHeads: string[] = [];
+      for (const path of owned) {
+        if (!present.has(basename(path))) continue;
+        const content = readFileSync(path, "utf8");
+        const generation = spoolGeneration(content);
+        if (generation !== null) generations.set(path, generation);
+        // An older all-capped chain could be imported under a
+        // content-derived ID. Its first stored event hash proves ownership.
+        try {
+          const first = JSON.parse(content.split("\n", 1)[0]);
+          if (first.truncated && first.seq === 1 && typeof first.hash === "string" &&
+              first.eventId === `${sessionId}:1`) cappedHeads.push(first.hash);
+        } catch { /* A torn first line supplies no ownership evidence. */ }
+      }
       // Take an exclusive lock on every store before deleting from any, so a busy
       // store, or one a reader holds, stops forget with every store unchanged.
       // EXCLUSIVE (not IMMEDIATE) also locks out readers, so no COMMIT below can
-      // wait on one after another store has committed. All stores share one wait
-      // budget, which keeps forget's hold on the spool lock under the hooks'
-      // stale-lock limit however many stores there are.
+      // wait on one after another store has committed. All stores share one wait budget.
       const deadline = Date.now() + FORGET_STORE_BUSY_TIMEOUT_MS;
       const open: InstanceType<typeof Database>[] = [];
+      const marked = new Map<string, string>();
       try {
+        for (const [path, generation] of generations) {
+          writeFileSync(join(path + ".lock", "generation"), generation, { mode: 0o600 });
+          appendFileSync(forgottenPath(path), `${generation}\n`, { mode: 0o600 });
+          marked.set(path, generation);
+        }
         try {
           for (const store of stores) {
             if (!storeExists(store)) continue;
@@ -210,7 +228,15 @@ async function forgetSession(sessionId: string, stores: string[], spoolDir: stri
           }
           // Exact id only. A redacted id is shared by every id of its kind, so it
           // never identifies one session.
-          const changes = open.map((db) => db.query("DELETE FROM sessions WHERE id = $id").run({ $id: sessionId }).changes);
+          const changes = open.map((db) => {
+            let count = db.query("DELETE FROM sessions WHERE id = CAST(? AS TEXT)").run(Buffer.from(recordedSessionId(sessionId))).changes;
+            for (const hash of cappedHeads) {
+              count += db.query(`DELETE FROM sessions WHERE source_adapter = 'claude-hooks'
+                AND substr(id, -33, 1) IN ('-', '_', '~') AND substr(id, -32) NOT GLOB '*[^a-f0-9]*'
+                AND id IN (SELECT session_id FROM events WHERE seq = 1 AND event_hash = ?)`).run(hash).changes;
+            }
+            return count;
+          });
           for (const db of open) db.exec("COMMIT");
           open.forEach((db, i) => {
             if ((changes[i] ?? 0) > 0) removed.push(`session ${sessionId} from ${db.filename}`);
@@ -223,18 +249,16 @@ async function forgetSession(sessionId: string, stores: string[], spoolDir: stri
         }
       } catch (error) {
         // Nothing was deleted: later imports of this spool must still happen.
-        if (generation !== null) unforget(spool, generation);
+        for (const [path, generation] of marked) unforget(path, generation);
         throw error;
       }
-      for (const file of [spool, spool.replace(/\.jsonl$/, ".errors.jsonl")]) {
-        if (!present.has(basename(file))) continue;
+      for (const file of owned.flatMap((path) => [path, path.replace(/\.jsonl$/, ".errors.jsonl")])) {
+        if (!existingExactly(spoolDir).has(basename(file))) continue;
         rmSync(file, { force: true });
         removed.push(file);
       }
       return removed;
-    },
-    { lockTimeoutMs: FORGET_LOCK_TIMEOUT_MS, staleLockMs: Number.POSITIVE_INFINITY }
-  );
+    });
   } catch (error) {
     // Listing, reading and the store delete fail before anything is removed; run
     // forget again once the cause is fixed to finish.
@@ -262,8 +286,7 @@ async function forgetSession(sessionId: string, stores: string[], spoolDir: stri
 const FORGET_LOCK_TIMEOUT_MS = 2000;
 /**
  * How long forget waits, in total across every store, for other connections to
- * finish before giving up. Kept well under the hooks' five-second stale-lock
- * limit, so a hook never treats the spool lock forget holds as abandoned.
+ * finish before giving up.
  */
 const FORGET_STORE_BUSY_TIMEOUT_MS = 2500;
 

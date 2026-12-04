@@ -14,6 +14,10 @@ AgentOps can be used in three ways:
 - Retrospective audit: import an existing JSONL artifact or lower-fidelity
   plain-text transcript with `agentops audit`.
 
+Audit accepts UTF-8 text and JSONL. If a transcript uses a different encoding,
+convert it to UTF-8 using its original encoding before importing it. An invalid
+byte causes the audit to stop before storing the capture.
+
 AgentOps does not run as a daemon. The recorder runs only inside Claude Code's
 own hooks. Otherwise AgentOps either launches the provider command and saves its
 JSONL stream, or it analyzes an artifact that already exists.

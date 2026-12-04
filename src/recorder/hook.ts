@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { defaultStateDir, enrolledRoots } from "./enrollment";
-import { appendHookPayload, writeRecorderError } from "./spool";
+import { appendHookPayload, writeRecorderError, writeSpoolError } from "./spool";
 
 // `agentops hook <event>`: the Claude Code command-hook entry (spec R1.1-R1.4).
 // Reads one hook payload from stdin, records it when the repository is
@@ -37,7 +37,7 @@ export function handleHook(eventArg: string | undefined, stdinText: string, opti
   if (typeof payload.hook_event_name !== "string" && eventArg) payload.hook_event_name = eventArg;
   const result = appendHookPayload(join(stateDir, "spool"), payload, {
     deliveryTicket: options.deliveryTicket,
-    storeRawPayload: storeRawPayload(repository),
+    storeRawPayload: storeRawPayload(repository, roots.checkout),
     repoRoots: repositoryRoots(roots.checkout, cwd),
     gitCommit: observedPush(payload, cwd)
   });
@@ -152,20 +152,22 @@ function repositoryRoots(repository: string, cwd: string): string[] {
 }
 
 /** Session-end ingest (R1.6): spool -> store -> analyzer, in the enrolled repository's store. Never throws. */
-export async function ingestAfterSessionEnd(outcome: HookOutcome, stateDir: string): Promise<void> {
+export async function ingestAfterSessionEnd(outcome: HookOutcome, _stateDir: string): Promise<void> {
   if (!outcome.recorded || outcome.hookEventName !== "SessionEnd") return;
   try {
     const { ingestSpoolFile, SpoolGoneError } = await import("./ingest");
     try {
-      ingestSpoolFile(outcome.spoolFile, { repoRoot: outcome.repository });
+      ingestSpoolFile(outcome.spoolFile, {
+        repoRoot: outcome.repository,
+        allowRaw: storeRawPayload(outcome.repository, outcome.checkout ?? outcome.repository)
+      });
     } catch (error) {
       // Forgotten while the session ended: nothing to import, and no error file to leave behind.
       if (error instanceof SpoolGoneError) return;
       throw error;
     }
   } catch (error) {
-    const sid = basename(outcome.spoolFile).replace(/\.jsonl$/, "");
-    writeRecorderError(join(stateDir, "spool"), sid, "ingest-failed", error instanceof Error ? error.message : String(error));
+    writeSpoolError(outcome.spoolFile, "ingest-failed", error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -175,7 +177,7 @@ export async function ingestAfterSessionEnd(outcome: HookOutcome, stateDir: stri
  * `systemMessage` shown to the user. It never sets `decision`, so it never
  * blocks the stop. Off by default; any failure returns null (no output).
  */
-export async function verdictAfterStop(outcome: HookOutcome, stateDir: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+export async function verdictAfterStop(outcome: HookOutcome, _stateDir: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   if (!outcome.recorded || outcome.hookEventName !== "Stop") return null;
   // The verdict is what `agentops check` would report if run in the session's
   // working directory (its real path, as a process there sees it):
@@ -195,11 +197,10 @@ export async function verdictAfterStop(outcome: HookOutcome, stateDir: string, e
     // itself, which cannot be opened as a store, so the verdict fails silently
     // (verdict-failed) exactly where `agentops check` fails, never a pass.
     const dbPath = env.AGENTOPS_DB !== undefined ? resolve(cwd, env.AGENTOPS_DB) : join(outcome.repository, ".agentops", "agentops.db");
-    return verdictJson(turnVerdict(outcome.spoolFile, { repoRoot: outcome.checkout, dbPath, configPath }));
+    return verdictJson(turnVerdict(outcome.spoolFile, { repoRoot: outcome.checkout, dbPath, configPath, allowRaw: storeRawPayload(outcome.repository, outcome.checkout) }));
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code === "SPOOL_GONE") return null;
-    const sid = basename(outcome.spoolFile).replace(/\.jsonl$/, "");
-    writeRecorderError(join(stateDir, "spool"), sid, "verdict-failed", error instanceof Error ? error.message : String(error));
+    writeSpoolError(outcome.spoolFile, "verdict-failed", error instanceof Error ? error.message : String(error));
     return null;
   }
 }
@@ -226,8 +227,9 @@ export function verdictJson(message: string, limit = 300): string {
 }
 
 /** `privacy.storeRawPayload` from the repository's agentops.config.json; false when absent or unreadable. */
-function storeRawPayload(repository: string): boolean {
-  return repoConfigFlag(repository, "privacy", "storeRawPayload") === true;
+function storeRawPayload(repository: string, checkout: string): boolean {
+  return repoConfigFlag(repository, "privacy", "storeRawPayload") === true &&
+    (repository === checkout || repoConfigFlag(checkout, "privacy", "storeRawPayload") === true);
 }
 
 function repoConfigFlag(repository: string, section: string, key: string): unknown {

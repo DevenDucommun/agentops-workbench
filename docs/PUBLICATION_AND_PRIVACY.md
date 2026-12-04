@@ -100,10 +100,9 @@ large fields that each stay under 1 MiB can trigger it together. Everything in
 the payload is then lost as text, including the prompt or command it carried.
 Record metadata outside the payload is kept: the hook event, tool name,
 tool-use, prompt and agent IDs, agent type, working directory, file path, line
-counts, exit code, content hashes and a pushed commit. The session ID is part
-of the payload, so the payload no longer carries it, but the record's
-`eventId` is built from it and the spool file is named after the session, so
-both still identify it.
+counts, exit code, content hashes and a pushed commit. The record keeps its session identifier even when
+the payload is truncated. IDs that match a redaction rule or an internal
+identifier format receive distinct hash-based identities.
 
 | Kept as text, after redaction | Kept as length + sha256 only |
 | --- | --- |
@@ -118,7 +117,9 @@ both still identify it.
 Only the fields in the right-hand column are reduced to a digest; everything
 else on the left, including subagent results, is kept as text after redaction.
 `privacy.storeRawPayload: true` in `agentops.config.json` keeps the right-hand
-column as text too (still redacted). Claude Code's `transcript_path` fields are
+column as text too (still redacted). Linked worktrees require explicit opt-in
+in both the main checkout and the active checkout for hook capture and raw
+storage. A missing or unreadable setting disables raw capture. Claude Code's `transcript_path` fields are
 dropped, and transcript files are never read.
 
 Fields the table doesn't name are kept in the spool as they arrive, after
@@ -136,6 +137,9 @@ metadata) can reach the SQLite store when `privacy.storeRawPayload` is
 | Spools, one JSONL file per session | `<state>/spool/<session-id>.jsonl` |
 | Recorder errors | `<state>/spool/<session-id>.errors.jsonl` |
 | Imported sessions | `$AGENTOPS_DB` when set, else `<repository>/.agentops/agentops.db` |
+
+The spool directory also contains a SQLite file used to serialize deletions.
+It carries no session data.
 
 `<state>` is `$AGENTOPS_STATE_DIR`, else `$XDG_STATE_HOME/agentops`, else
 `~/.local/state/agentops`. The defaults are outside every repository; if you
@@ -155,7 +159,8 @@ Sessions stay in the store until you remove it.
 | To | Do |
 | --- | --- |
 | Stop recording a repository | `agentops recorder disable` |
-| Stop recording everywhere | `claude plugin uninstall agentops-recorder` |
+| Uninstall the user-scoped plugin | `claude plugin uninstall agentops-recorder --scope user` |
+| Uninstall a project- or local-scoped plugin | From that checkout, run `claude plugin uninstall agentops-recorder --scope project` or `--scope local` for each installed scope. Restart Claude Code and check `claude plugin list --json`. |
 | Delete one session from the stores used here and its recorder spool | `agentops recorder forget <session-id>`, from inside the repository |
 | Delete all spools | remove `<state>/spool/` |
 | Delete imported sessions for a repository | remove the store `agentops recorder status` names (`$AGENTOPS_DB` when set, else `<repository>/.agentops/agentops.db`) |
@@ -173,9 +178,14 @@ from that directory. For copies in another configured database or state
 directory, use the corresponding `AGENTOPS_DB` or `AGENTOPS_STATE_DIR`.
 Pass the session id as
 Claude Code reports it, spelled exactly; forget matches it exactly. An id that
-looks like a secret is stored in redacted form, which is shared by every id of
-its kind, so forget removes only that session's spool and leaves the shared
-row; remove such a row by resetting the store.
+matches a redaction rule uses a distinct hash-based store ID and spool name.
+Pass the original Claude session ID to forget. Spool filenames outside the
+plain-ID format use `sid~<hash>.jsonl`. Forget also checks older spool names
+and matches older content-derived rows using the original spool's first event
+hash. Legacy rows shared under a redaction placeholder cannot identify a single
+session. To remove those rows, reset the store and re-import the spools to keep.
+If an older spool contains multiple IDs or damaged records, review the local
+file before removing it manually.
 
 Forget takes the session's spool lock, the lock a hook holds while it appends a
 record: if a hook is appending at that moment, forget waits up to two seconds,
@@ -188,7 +198,10 @@ running, by a hook or by `agentops audit`, either finishes before the delete or
 stores nothing. Forget locks every one of those stores before it
 deletes from any of them. If it cannot delete (a store stays busy or the spool
 folder cannot be listed), it removes nothing from any store or the spool, says
-so, and later imports work as before; run it again. Forget a session after it has ended; a hook that fires
+so, and later imports work as before; run it again. Hooks that arrive while
+deletion holds the lock skip that event and its error sidecar. A process exit
+releases the deletion lease. The next hook or forget recovers an abandoned
+lock. Rerun an interrupted forget to finish removal. Forget a session after it has ended; a hook that fires
 later starts a new spool for it, which imports normally.
 
 If you remove the whole store instead, every session in it goes, including

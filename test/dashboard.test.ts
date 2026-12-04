@@ -243,6 +243,7 @@ test("dashboard serves local HTML shell and 404s missing sessions", async () => 
     expect(htmlResponse.headers.get("content-type")).toContain("text/html");
     const html = await htmlResponse.text();
     expect(html).toContain("AgentOps Workbench");
+    expect(html).toContain('<link rel="icon" href="data:,">');
     expect(html).toContain("session-filter");
     expect(html).toContain("adapter-filter");
     expect(html).toContain("report-link");

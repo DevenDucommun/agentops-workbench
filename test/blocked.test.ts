@@ -276,3 +276,26 @@ describe("review 6010416443: a reused id with a different command never pairs", 
     expect(audit(path).check("max-high-risks")?.observed).toBe(1);
   });
 });
+
+test("a legacy Codex store explains an unpaired decline and recovers on re-import", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentops-legacy-decline-"));
+  const store = openStore(join(dir, "agentops.db"));
+  const item = { id: "item1", type: "command_execution", command: "rm -rf ./out", exit_code: null };
+  const content = [
+    { type: "thread.started", thread_id: "legacy-decline" },
+    { type: "item.started", item: { ...item, status: "in_progress" } },
+    { type: "item.completed", item: { ...item, status: "declined" } }
+  ].map(row => JSON.stringify(row)).join("\n");
+  const input = { sourcePath: join(dir, "legacy.jsonl"), content };
+  const importCapture = () => ingestTranscript(store, resolveAdapter(input).parse(input, defaultConfig), defaultConfig).sessionId;
+  const sessionId = importCapture();
+  store.db.exec("UPDATE events SET tool_use_id = NULL");
+  analyzeSession(store, sessionId, defaultConfig);
+  const highRisk = () => evaluateQualityGate(store, sessionId).checks.find(check => check.id === "max-high-risks");
+  expect(highRisk()?.status).toBe("failed");
+  expect(highRisk()?.message).toContain("Re-import the original Codex capture");
+  importCapture();
+  analyzeSession(store, sessionId, defaultConfig);
+  expect(highRisk()?.status).toBe("passed");
+  store.db.close();
+});

@@ -235,7 +235,7 @@ export function githubGateEvidence(store: Store, sessionId: string, config: Agen
     (run.eventId === null || !cited.has(run.eventId)) && hasRecordedOutcome(run) && commandOutcome(run) === "failed" && isVerificationCommand(run, config)
   );
   if (!ledger.claims.length && !failures.length) return [];
-  const events = store.db.query("SELECT id, idx FROM events WHERE session_id = ?").all(sessionId) as Array<{ id: number; idx: number }>;
+  const events = store.db.query("SELECT id, idx FROM events WHERE session_id = CAST(? AS TEXT)").all(Buffer.from(sessionId)) as Array<{ id: number; idx: number }>;
   const sections = ledger.claims.length ? ["### Claims", formatLedger(ledger, events, false)] : [];
   if (failures.length) {
     const steps = new Map(events.map(event => [event.id, event.idx]));

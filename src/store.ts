@@ -178,6 +178,9 @@ export function ingestTranscript(
   addColumnIfMissing(db, "sessions", "codex_file_edits", "INTEGER");
   addColumnIfMissing(db, "sessions", "codex_changed_paths", "INTEGER");
   const session = transcript.session;
+  // bun:sqlite binds JS strings as UTF-16 and consumes a leading byte-order
+  // marker. Bind identity fields as UTF-8 bytes and cast to SQLite TEXT.
+  const sessionIdBytes = Buffer.from(session.id);
   const usage = deriveUsageSummary(session.usage, transcript.events);
 
   const insertSession = db.query(`
@@ -186,7 +189,7 @@ export function ingestTranscript(
       input_tokens, output_tokens, total_tokens, cost_amount, cost_currency, ingested_at, codex_file_edits, codex_changed_paths
     )
     VALUES (
-      $id, $sourcePath, $schemaVersion, $sourceAdapter, $agent, $model, $repo, $task, $startedAt, $endedAt,
+      CAST($id AS TEXT), $sourcePath, $schemaVersion, $sourceAdapter, $agent, $model, $repo, $task, $startedAt, $endedAt,
       $inputTokens, $outputTokens, $totalTokens, $costAmount, $costCurrency, $ingestedAt, $codexFileEdits, $codexChangedPaths
     )
   `);
@@ -196,22 +199,22 @@ export function ingestTranscript(
       event_uid, seq, prev_hash, event_hash, cwd, git_head, tool_use_id, parent_tool_use_id, agent_id, content_hash
     )
     VALUES (
-      $sessionId, $idx, $type, $role, $summary, $text, $rawPayloadHash, $rawJson,
+      CAST($sessionId AS TEXT), $idx, $type, $role, $summary, $text, $rawPayloadHash, $rawJson,
       $eventUid, $seq, $prevHash, $eventHash, $cwd, $gitHead, $toolUseId, $parentToolUseId, $agentId, $contentHash
     )
     RETURNING id
   `);
   const insertCommand = db.query(`
     INSERT INTO commands (session_id, event_id, command, status, exit_code, output, evidence_tier)
-    VALUES ($sessionId, $eventId, $command, $status, $exitCode, $output, $evidenceTier)
+    VALUES (CAST($sessionId AS TEXT), $eventId, $command, $status, $exitCode, $output, $evidenceTier)
   `);
   const insertFileChange = db.query(`
     INSERT INTO file_changes (session_id, event_id, path, operation, status, lines_added, lines_removed)
-    VALUES ($sessionId, $eventId, $path, $operation, $status, $linesAdded, $linesRemoved)
+    VALUES (CAST($sessionId AS TEXT), $eventId, CAST($path AS TEXT), $operation, $status, $linesAdded, $linesRemoved)
   `);
   const insertToolCall = db.query(`
     INSERT INTO tool_calls (session_id, event_id, tool_name, category, status, evidence_tier)
-    VALUES ($sessionId, $eventId, $toolName, $category, $status, $evidenceTier)
+    VALUES (CAST($sessionId AS TEXT), $eventId, $toolName, $category, $status, $evidenceTier)
   `);
 
   db.transaction(() => {
@@ -221,13 +224,13 @@ export function ingestTranscript(
       SELECT c.session_id AS sessionId, c.sha, c.branch, c.kind, c.source,
              e.idx, e.raw_payload_hash AS payloadHash, e.event_hash AS eventHash
       FROM session_commits c LEFT JOIN events e ON e.id = c.event_id AND e.session_id = c.session_id
-      WHERE c.session_id = ? AND (? = 0 OR c.source != 'tool')
-    `).all(session.id, Number(rebuildToolLinks)) as Array<Omit<SessionCommit, "eventId"> & {
+      WHERE c.session_id = CAST(? AS TEXT) AND (? = 0 OR c.source != 'tool')
+    `).all(sessionIdBytes, Number(rebuildToolLinks)) as Array<Omit<SessionCommit, "eventId"> & {
       idx: number | null; payloadHash: string | null; eventHash: string | null;
     }>;
-    db.query("DELETE FROM sessions WHERE id = $id").run({ $id: session.id });
+    db.query("DELETE FROM sessions WHERE id = CAST($id AS TEXT)").run({ $id: sessionIdBytes });
     insertSession.run({
-      $id: session.id,
+      $id: sessionIdBytes,
       $sourcePath: session.sourcePath,
       $schemaVersion: session.schemaVersion ?? "agentops.event.v1",
       $sourceAdapter: session.sourceAdapter,
@@ -259,7 +262,7 @@ export function ingestTranscript(
       const type = event.type ?? inferEventType(event);
       const rawJson = JSON.stringify(event);
       const row = insertEvent.get({
-        $sessionId: session.id,
+        $sessionId: sessionIdBytes,
         $idx: idx + 1,
         $type: type,
         $role: typeof event.role === "string" ? event.role : null,
@@ -275,7 +278,7 @@ export function ingestTranscript(
       const startOfFinished = type === "tool_started" && typeof event.toolUseId === "string" && finishedToolUseIds.has(event.toolUseId);
       if (toolName && !startOfFinished) {
         insertToolCall.run({
-          $sessionId: session.id,
+          $sessionId: sessionIdBytes,
           $eventId: row.id,
           $toolName: toolName,
           $category: categorizeTool(toolName, type),
@@ -286,7 +289,7 @@ export function ingestTranscript(
 
       if (command) {
         insertCommand.run({
-          $sessionId: session.id,
+          $sessionId: sessionIdBytes,
           $eventId: row.id,
           $command: command,
           $status: typeof event.status === "string" ? event.status : null,
@@ -299,9 +302,10 @@ export function ingestTranscript(
       const filePath = extractPath(event);
       if (filePath && isFileChangeType(type)) {
         insertFileChange.run({
-          $sessionId: session.id,
+          $sessionId: sessionIdBytes,
           $eventId: row.id,
-          $path: filePath,
+          // Binding UTF-8 bytes keeps an initial U+FEFF literal in SQLite.
+          $path: Buffer.from(filePath, "utf8"),
           $status: typeof event.status === "string" ? event.status : null,
           $operation: typeof event.operation === "string" ? event.operation : type,
           $linesAdded: typeof event.linesAdded === "number" ? event.linesAdded : null,
@@ -313,9 +317,9 @@ export function ingestTranscript(
     for (const link of links) {
       // SQLite row ids change at each import. Reattach only when the same
       // timeline step still contains the same event, otherwise keep the link uncited.
-      const event = db.query(`SELECT id FROM events WHERE session_id = ? AND idx = ?
+      const event = db.query(`SELECT id FROM events WHERE session_id = CAST(? AS TEXT) AND idx = ?
         AND CASE WHEN raw_payload_hash IS NOT NULL AND ? IS NOT NULL THEN raw_payload_hash = ? ELSE event_hash = ? END`)
-        .get(session.id, link.idx, link.payloadHash, link.payloadHash, link.eventHash) as { id: number } | null;
+        .get(sessionIdBytes, link.idx, link.payloadHash, link.payloadHash, link.eventHash) as { id: number } | null;
       linkSessionCommit(store, { ...link, eventId: event?.id ?? null });
     }
   }).immediate();
@@ -332,7 +336,7 @@ export function getSessionId(store: Store, requested: string): string | null {
 }
 
 export function getSession(store: Store, sessionId: string) {
-  return store.db.query("SELECT * FROM sessions WHERE id = $id").get({ $id: sessionId }) as
+  return store.db.query("SELECT * FROM sessions WHERE id = CAST($id AS TEXT)").get({ $id: Buffer.from(sessionId) }) as
     | {
         id: string;
         source_path: string;
@@ -401,10 +405,10 @@ export function getUsageSummary(store: Store, sessionId: string): UsageSummary {
         cost_amount as costAmount,
         cost_currency as costCurrency
       FROM sessions
-      WHERE id = $sessionId
+      WHERE id = CAST($sessionId AS TEXT)
       `
     )
-    .get({ $sessionId: sessionId }) as UsageSummary | null;
+    .get({ $sessionId: Buffer.from(sessionId) }) as UsageSummary | null;
 
   return (
     row ?? {
@@ -422,9 +426,9 @@ export function getEvents(store: Store, sessionId: string): StoredEvent[] {
   const text = hasColumn(store.db, "events", "text") ? "text" : "NULL AS text";
   return store.db
     .query(
-      `SELECT id, idx, type, role, summary, ${text}, raw_json as rawJson, raw_payload_hash as rawPayloadHash FROM events WHERE session_id = $sessionId ORDER BY idx`
+      `SELECT id, idx, type, role, summary, ${text}, raw_json as rawJson, raw_payload_hash as rawPayloadHash FROM events WHERE session_id = CAST($sessionId AS TEXT) ORDER BY idx`
     )
-    .all({ $sessionId: sessionId }) as StoredEvent[];
+    .all({ $sessionId: Buffer.from(sessionId) }) as StoredEvent[];
 }
 
 /** Adapters whose every command is derived from text (evidence trust model, rule 1). */
@@ -481,9 +485,9 @@ export function getCommands(store: Store, sessionId: string): CommandRecord[] {
       `SELECT c.id, c.event_id as eventId, c.command, c.status, c.exit_code as exitCode, c.output,
          ${stored} as storedTier, s.source_adapter as sourceAdapter, e.raw_json as rawJson
        FROM commands c JOIN sessions s ON s.id = c.session_id LEFT JOIN events e ON e.id = c.event_id
-       WHERE c.session_id = $sessionId ORDER BY c.id`
+       WHERE c.session_id = CAST($sessionId AS TEXT) ORDER BY c.id`
     )
-    .all({ $sessionId: sessionId }) as Array<Omit<CommandRecord, "evidenceTier" | "tierBasis"> & {
+    .all({ $sessionId: Buffer.from(sessionId) }) as Array<Omit<CommandRecord, "evidenceTier" | "tierBasis"> & {
       storedTier: EvidenceTier | null; sourceAdapter: string | null; rawJson: string | null;
     }>;
   return rows.map(({ storedTier, sourceAdapter, rawJson, ...command }) => {
@@ -500,9 +504,9 @@ export function getCommands(store: Store, sessionId: string): CommandRecord[] {
 export function getFileChanges(store: Store, sessionId: string): FileChangeRecord[] {
   return store.db
     .query(
-      "SELECT id, event_id as eventId, path, operation, lines_added as linesAdded, lines_removed as linesRemoved FROM file_changes WHERE session_id = $sessionId ORDER BY path"
+      "SELECT id, event_id as eventId, path, operation, lines_added as linesAdded, lines_removed as linesRemoved FROM file_changes WHERE session_id = CAST($sessionId AS TEXT) ORDER BY path"
     )
-    .all({ $sessionId: sessionId }) as FileChangeRecord[];
+    .all({ $sessionId: Buffer.from(sessionId) }) as FileChangeRecord[];
 }
 
 /** Older Codex imports have no pre-redaction counts. Recover only what the stored events establish. */
@@ -511,8 +515,8 @@ export function legacyCodexFileCounts(store: Store, sessionId: string) {
   const rows = store.db.query(`
     SELECT f.path, ${status} AS status FROM events e
     LEFT JOIN file_changes f ON f.event_id = e.id AND f.session_id = e.session_id
-    WHERE e.session_id = ? AND e.type = 'file_edit'
-  `).all(sessionId) as Array<{ path: string | null; status: string | null }>;
+    WHERE e.session_id = CAST(? AS TEXT) AND e.type = 'file_edit'
+  `).all(Buffer.from(sessionId)) as Array<{ path: string | null; status: string | null }>;
   if (rows.some(row => row.status === null)) return { edits: null, paths: null };
   return countCodexFileEdits(rows);
 }
@@ -523,21 +527,21 @@ export function getUnconfirmedFileEvents(store: Store, sessionId: string): Set<n
   const rows = store.db.query(`
     SELECT f.event_id AS eventId FROM file_changes f
     LEFT JOIN tool_calls t ON t.session_id = f.session_id AND t.event_id = f.event_id
-    WHERE f.session_id = $sid AND f.event_id IS NOT NULL
+    WHERE f.session_id = CAST($sid AS TEXT) AND f.event_id IS NOT NULL
       AND (LOWER(${status}) IN ('skipped', 'timed_out', 'timeout', 'no_result', 'interrupted', 'inferred',
             'failed', 'error', 'denied', 'declined', 'rejected', 'cancelled', 'canceled', 'aborted', 'killed',
             'started', 'running', 'in_progress', 'pending', 'queued')
            OR LOWER(f.operation) = 'inferred edit')
-  `).all({ $sid: sessionId }) as Array<{ eventId: number }>;
+  `).all({ $sid: Buffer.from(sessionId) }) as Array<{ eventId: number }>;
   return new Set(rows.map(row => row.eventId));
 }
 
 export function getRiskFlags(store: Store, sessionId: string): RiskFlagRecord[] {
   return store.db
     .query(
-      "SELECT id, event_id as eventId, severity, category, message FROM risk_flags WHERE session_id = $sessionId ORDER BY CASE severity WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, id"
+      "SELECT id, event_id as eventId, severity, category, message FROM risk_flags WHERE session_id = CAST($sessionId AS TEXT) ORDER BY CASE severity WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, id"
     )
-    .all({ $sessionId: sessionId }) as RiskFlagRecord[];
+    .all({ $sessionId: Buffer.from(sessionId) }) as RiskFlagRecord[];
 }
 
 export function getToolCalls(store: Store, sessionId: string): ToolCallRecord[] {
@@ -552,12 +556,12 @@ export function getToolCalls(store: Store, sessionId: string): ToolCallRecord[] 
         status,
         COUNT(*) as count
       FROM tool_calls
-      WHERE session_id = $sessionId
+      WHERE session_id = CAST($sessionId AS TEXT)
       GROUP BY tool_name, category, status
       ORDER BY count DESC, tool_name
       `
     )
-    .all({ $sessionId: sessionId }) as ToolCallRecord[];
+    .all({ $sessionId: Buffer.from(sessionId) }) as ToolCallRecord[];
 }
 
 function inferEventType(event: Record<string, unknown>): string {
@@ -622,9 +626,9 @@ export function getEventChain(store: Store, sessionId: string): EventChainRow[] 
       `SELECT id, idx, event_uid AS eventUid, seq, prev_hash AS prevHash, event_hash AS eventHash, cwd,
         git_head AS gitHead, tool_use_id AS toolUseId, parent_tool_use_id AS parentToolUseId,
         agent_id AS agentId, content_hash AS contentHash
-      FROM events WHERE session_id = $sessionId ORDER BY idx`
+      FROM events WHERE session_id = CAST($sessionId AS TEXT) ORDER BY idx`
     )
-    .all({ $sessionId: sessionId }) as EventChainRow[];
+    .all({ $sessionId: Buffer.from(sessionId) }) as EventChainRow[];
 }
 
 export type SessionCommit = {
@@ -642,12 +646,12 @@ export function linkSessionCommit(store: Store, commit: SessionCommit): void {
   store.db
     .query(
       `INSERT INTO session_commits (session_id, sha, branch, kind, source, event_id)
-      VALUES ($sessionId, $sha, $branch, $kind, $source, $eventId)
+      VALUES (CAST($sessionId AS TEXT), $sha, $branch, $kind, $source, $eventId)
       ON CONFLICT (session_id, sha) DO UPDATE SET
         branch = excluded.branch, kind = excluded.kind, source = excluded.source, event_id = excluded.event_id`
     )
     .run({
-      $sessionId: commit.sessionId,
+      $sessionId: Buffer.from(commit.sessionId),
       $sha: commit.sha.toLowerCase(),
       $branch: commit.branch,
       $kind: commit.kind,
@@ -660,9 +664,9 @@ export function getSessionCommits(store: Store, sessionId: string): SessionCommi
   return store.db
     .query(
       `SELECT session_id AS sessionId, sha, branch, kind, source, event_id AS eventId
-      FROM session_commits WHERE session_id = $sessionId ORDER BY rowid`
+      FROM session_commits WHERE session_id = CAST($sessionId AS TEXT) ORDER BY rowid`
     )
-    .all({ $sessionId: sessionId }) as SessionCommit[];
+    .all({ $sessionId: Buffer.from(sessionId) }) as SessionCommit[];
 }
 
 /**

@@ -184,7 +184,8 @@ Recommendation: default for MVP.
 `build`), the exact commands that can support a final-response claim in the
 claims ledger. A passing run supports a claim only when its command equals one
 of these, word for word. A kind listed here replaces its built-in list; kinds
-left out keep theirs. For example, a repository whose CI script runs the test
+left out keep theirs. An observed shell run matching an explicit entry also counts
+as verification for the quality gate. For example, a repository whose CI script runs the test
 suite:
 
 ```json

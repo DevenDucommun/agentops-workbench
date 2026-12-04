@@ -85,6 +85,13 @@ describe("detectStalls", () => {
     expect(detectStalls([cmd(1, 1, `bun test "test/a  b.ts"`, 1), cmd(2, 2, `bun test "test/a b.ts"`, 1)], [], opts)).toEqual([]);
   });
 
+  test("overlapping anonymous starts cannot establish which invocation was retried", () => {
+    const start = (id: number) => cmd(id, id, "bun test", null, "started");
+    const finish = (id: number, exit: number) => cmd(id, id, "bun test", exit);
+    expect(detectStalls([start(1), start(2), finish(3, 1), start(4), finish(5, 0), finish(6, 0)], [], opts)).toEqual([]);
+    expect(detectStalls([start(1), start(2), finish(3, 0), finish(4, 1), start(5), finish(6, 0)], [], opts)).toHaveLength(1);
+  });
+
   test("repeated edits are counted per file", () => {
     const flags = detectStalls([], [edit(1, 1, "a.ts"), edit(2, 2, "b.ts"), edit(3, 3, "a.ts"), edit(4, 4, "a.ts"), edit(5, 5, "b.ts")], opts);
     expect(flags.map((f) => f.message)).toEqual(["a.ts was changed 3 times in one session (threshold 3)."]);
@@ -188,6 +195,44 @@ describe("review 6010139248: edit outcomes, run order, shell runs, argument boun
     expect(parallel.flags).toEqual([]);
     const sequential = claude([init, use("b1", "Bash", { command: "bun test" }), result("b1", true), use("b2", "Bash", { command: "bun test" }), result("b2", false), done]);
     expect(sequential.flags).toHaveLength(1);
+  });
+
+  test("a Claude background launch cannot take a later foreground command's start", () => {
+    const shell = { command: "bun test" };
+    const events = [
+      init, use("first", "Bash", shell), result("first", true),
+      use("background", "Bash", { ...shell, run_in_background: true }), result("background", false),
+      use("edit", "Edit", { file_path: "src/a.ts", old_string: "a", new_string: "b" }), result("edit", false),
+      use("foreground", "Bash", shell), result("foreground", false), done
+    ];
+    expect(claude(events).flags).toEqual([]);
+  });
+
+  test("a Claude stream edit separates retries when its successful result lands between runs", () => {
+    const shell = { command: "bun test" };
+    const patch = use("edit", "Edit", { file_path: "src/a.ts", old_string: "a", new_string: "b" });
+    const retry = use("retry", "Bash", shell);
+    expect(claude([init, use("first", "Bash", shell), patch, result("first", true), result("edit", false), retry, result("retry", false), done]).flags).toEqual([]);
+    expect(claude([init, use("first", "Bash", shell), result("first", true), patch, retry, result("edit", false), result("retry", false), done]).flags).toHaveLength(1);
+  });
+
+  test("a Codex rerun follows the latest outcome available when that invocation started", () => {
+    const item = (id: string, exitCode?: number) => ({
+      type: exitCode === undefined ? "item.started" : "item.completed",
+      item: { id, type: "command_execution", command: "bun test", exit_code: exitCode, status: exitCode === undefined ? "in_progress" : exitCode ? "failed" : "completed" }
+    });
+    for (const finishes of [[item("retry", 0), item("older", 0)], [item("older", 0), item("retry", 0)]]) {
+      const store = openStore(join(mkdtempSync(join(tmpdir(), "agentops-stall-order-")), "agentops.db"));
+      try {
+        const events = [{ type: "thread.started", thread_id: "out-of-order" }, item("older"), item("first"), item("first", 1), item("retry"), ...finishes];
+        const stream = events.map(event => JSON.stringify(event)).join("\n");
+        const { sessionId } = ingestTranscript(store, parseCodexExecJsonl("codex.jsonl", stream), defaultConfig);
+        analyzeSession(store, sessionId, defaultConfig);
+        expect(stallFlags(getRiskFlags(store, sessionId))).toEqual(["low:retry-without-change:Command re-run 1 time after failing, with no file change in between: bun test"]);
+      } finally {
+        store.db.close();
+      }
+    }
   });
 
   test("overlapping Codex runs (start, start, fail, complete) are not a retry", () => {
@@ -329,6 +374,7 @@ describe("stall evidence after privacy filtering and normalization", () => {
   test("an edit separates hook calls only if it precedes the second start", () => {
     const start = (toolUseId: string) => ({ type: "tool_started", toolName: "Bash", toolUseId });
     const finish = (toolUseId: string, exitCode: number) => ({ ...command(exitCode), type: "tool_call", toolName: "Bash", toolUseId });
+    expect(categories([start("a"), start("b"), finish("a", 1), finish("b", 0)])).toEqual([]);
     expect(categories([start("a"), finish("a", 1), start("b"), edit(), finish("b", 0)])).toEqual(["retry-without-change"]);
     expect(categories([start("a"), finish("a", 1), edit(), start("b"), finish("b", 0)])).toEqual([]);
   });
