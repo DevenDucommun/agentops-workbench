@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.4.6
+
+- When damaged or mixed legacy recorder data makes session ownership uncertain, the recorder preserves the original file and captures new events in a separate session. Inspection, reports and the dashboard flag the gap as `recorder-history-gap`.
+- On filesystems without hard links, upgraded recorders can continue a verified legacy session under its original lock.
+- When historical ownership is ambiguous, `agentops recorder forget` removes the separate recovery data and exits with a diagnostic identifying retained history and any retained recorder error file.
+
 ## v3.4.5
 
 - The installer creates a missing user install directory. The macOS and Linux x64 binaries use the baseline x64 compiler targets, and the Linux binary runs in an emulated amd64 Debian container.
