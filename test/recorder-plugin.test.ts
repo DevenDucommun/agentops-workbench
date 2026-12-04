@@ -174,14 +174,16 @@ describe("#157 dogfood: recorder status and enable detect the installed plugin",
   }
   const status = async (dir: string, env: Record<string, string>) => (await runRecorderCommand(["status"], { cwd: join(dir, "src"), env })).stdout;
 
-  test("a user-scope install: status says installed and drops the install hint, enable says sessions are recorded", async () => {
+  test("a user-scope install without an enablement entry is disabled in user settings", async () => {
     const { dir, env } = setup({ "agentops-recorder@agentops-workbench": [{ scope: "user", version: "3.3.0-dev" }] });
     const out = await status(dir, env);
     expect(out).toContain("Plugin: installed (user scope)");
     expect(out).not.toContain(PLUGIN_INSTALL);
     // AGENTOPS_BIN names an executable that exists, so the hooks can run.
     const on = (await runRecorderCommand(["enable"], { cwd: dir, env: { ...env, AGENTOPS_BIN: "/bin/sh" } })).stdout;
-    expect(on).toContain("New Claude Code sessions here are recorded (plugin installed, user scope).");
+    expect(on).toContain("in user settings: disabled (no enablement entry)");
+    expect(out).toContain("in user settings: disabled (no enablement entry)");
+    expect(on).not.toContain("sessions here are recorded");
     expect(on).not.toContain(PLUGIN_INSTALL);
   });
 
@@ -240,7 +242,7 @@ describe("review 6160352318: plugin checks follow the session's directory and st
   test("enable reports an unreadable plugin record as unknown, not as missing", async () => {
     const { main, env } = setup(() => "{not json");
     const on = (await runRecorderCommand(["enable"], { cwd: main, env })).stdout;
-    expect(on).toContain("Could not check whether the plugin is installed (could not read");
+    expect(on).toContain("Plugin: could not check (could not read");
     expect(on).not.toContain("recorded once the plugin is installed");
   });
 
@@ -281,7 +283,7 @@ describe("review 6160461238: plugin check edge cases", () => {
     chmodSync(join(config, "plugins"), 0o000);
     try {
       expect((await runRecorderCommand(["status"], { cwd: main, env })).stdout).toContain("Plugin: could not check (could not read");
-      expect((await runRecorderCommand(["enable"], { cwd: main, env })).stdout).toContain("Could not check whether the plugin is installed");
+      expect((await runRecorderCommand(["enable"], { cwd: main, env })).stdout).toContain("Plugin: could not check (could not read");
     } finally {
       chmodSync(join(config, "plugins"), 0o755);
     }
@@ -292,7 +294,7 @@ describe("review 6160461238: plugin check edge cases", () => {
     record({ "agentops-recorder@agentops-workbench": [{ scope: "user" }] });
     const on = (await runRecorderCommand(["enable"], { cwd: main, env: { ...env, AGENTOPS_BIN: join(main, "missing-agentops") } })).stdout;
     expect(on).not.toContain("New Claude Code sessions here are recorded");
-    expect(on).toContain("The plugin is installed (user scope), but nothing is recorded until its hooks can find agentops.");
+    expect(on).toContain("Plugin: installed (user scope)");
     expect(on).toContain("agentops binary is not on PATH");
   });
 });
@@ -315,7 +317,7 @@ describe("review 6160763668: local installs from a subdirectory, and disabled pl
     const { dir, env, record } = setup();
     record({ [key]: [{ scope: "local", projectPath: join(dir, "src") }] });
     expect((await runRecorderCommand(["status"], { cwd: join(dir, "src"), env })).stdout).toContain("Plugin: installed (local scope)");
-    expect((await runRecorderCommand(["enable"], { cwd: join(dir, "src"), env })).stdout).toContain("New Claude Code sessions here are recorded (plugin installed, local scope).");
+    expect((await runRecorderCommand(["enable"], { cwd: join(dir, "src"), env })).stdout).toContain("Plugin: installed (local scope)");
     expect((await runRecorderCommand(["status"], { cwd: dir, env })).stdout).toContain("Plugin: not installed.");
   });
 
@@ -323,20 +325,39 @@ describe("review 6160763668: local installs from a subdirectory, and disabled pl
     const { dir, config, env, record } = setup();
     record({ [key]: [{ scope: "user" }] });
     writeFileSync(join(config, "settings.json"), JSON.stringify({ enabledPlugins: { [key]: false } }));
-    expect((await runRecorderCommand(["status"], { cwd: dir, env })).stdout).toContain("Plugin: installed (user scope) but disabled in Claude Code");
+    expect((await runRecorderCommand(["status"], { cwd: dir, env })).stdout).toContain("in user settings: disabled");
     const on = (await runRecorderCommand(["enable"], { cwd: dir, env })).stdout;
     expect(on).not.toContain("New Claude Code sessions here are recorded");
-    expect(on).toContain("disabled in Claude Code, so nothing is recorded");
+    expect(on).toContain("in user settings: disabled");
   });
 
-  test("project settings override user settings, and local settings override both", async () => {
+  test("checkout-local enablement is visible separately from user-only launch settings", async () => {
     const { dir, config, env, record } = setup();
     record({ [key]: [{ scope: "user" }] });
-    writeFileSync(join(config, "settings.json"), JSON.stringify({ enabledPlugins: { [key]: false } }));
     mkdirSync(join(dir, ".claude"));
+    writeFileSync(join(dir, ".claude", "settings.local.json"), JSON.stringify({ enabledPlugins: { [key]: true } }));
+    for (const sub of ["status", "enable"]) {
+      const { stdout } = await runRecorderCommand([sub], { cwd: dir, env });
+      expect(stdout).toContain("in user settings: disabled (no enablement entry)");
+      expect(stdout).toContain(".claude/settings.local.json: enabled");
+      expect(stdout).not.toContain("sessions here are recorded");
+    }
+
+    writeFileSync(join(config, "settings.json"), JSON.stringify({ enabledPlugins: { [key]: true } }));
     writeFileSync(join(dir, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { [key]: true } }));
-    expect((await runRecorderCommand(["status"], { cwd: dir, env })).stdout).toContain("Plugin: installed (user scope)\n");
     writeFileSync(join(dir, ".claude", "settings.local.json"), JSON.stringify({ enabledPlugins: { [key]: false } }));
-    expect((await runRecorderCommand(["status"], { cwd: dir, env })).stdout).toContain("but disabled in Claude Code");
+    const { stdout } = await runRecorderCommand(["status"], { cwd: dir, env });
+    expect(stdout).toContain("in user settings: enabled");
+    expect(stdout).toContain(".claude/settings.json: enabled");
+    expect(stdout).toContain(".claude/settings.local.json: disabled");
+  });
+
+  test("unreadable settings leave enablement unknown without losing the installation", async () => {
+    const { dir, config, env, record } = setup();
+    record({ [key]: [{ scope: "user" }] });
+    writeFileSync(join(config, "settings.json"), "{broken");
+    const { stdout } = await runRecorderCommand(["status"], { cwd: dir, env });
+    expect(stdout).toContain("Plugin: installed (user scope)");
+    expect(stdout).toContain("in user settings: unknown");
   });
 });

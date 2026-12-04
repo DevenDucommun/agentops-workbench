@@ -53,8 +53,12 @@ when its dogfood gate passes (T1.9). Design:
    ```
 
 Check the setup at any time with `agentops recorder status`: it shows whether
-the repository is enabled, whether the plugin is installed for it, and whether
-the `agentops` binary is on `PATH`. Stop recording a
+the repository is enrolled, where the plugin is installed, and whether the
+`agentops` binary is on `PATH`. It lists the recorder’s user settings flag and
+any checkout settings it finds. An installed plugin with no enablement entry
+is disabled in user settings. If your launcher uses only user settings, confirm
+the recorder’s `enabled` value with `claude --setting-sources user plugin list --json`.
+For a standard launch, use `claude plugin list --json`. Stop recording a
 repository with `agentops recorder disable`. Delete one recorded session, from
 the store and the spool, with `agentops recorder forget <session-id>`.
 
