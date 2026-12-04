@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.4.4
+
+- `agentops recorder status` and `recorder enable` show the recorder plugin’s installation scope, user enablement setting, and checkout overrides. This helps diagnose missed captures when a launcher reads only user settings.
+- `agentops save pr` lists changed Git paths alongside session coverage and shows stored command exit codes. Inferred evidence and missing exit codes are labeled. Identical privacy-redaction notices are grouped by severity and message with an occurrence count.
+- Hosted release acceptance tests the Codex fail, retry, and edit sequence under both default and strict policies.
+
 ## v3.4.3
 
 - Codex inspection and saved Markdown reports count commands with results, verification runs, completed edits, and distinct changed paths. The timeline retains both start and completion events.
