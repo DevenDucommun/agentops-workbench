@@ -62,21 +62,25 @@ echo "Installed. Run: agentops --help"
 # Warn when PATH resolves `agentops` somewhere else: an older copy earlier on
 # PATH would keep running, including in recorder hooks, which use PATH unless
 # AGENTOPS_BIN is set.
+# `-ef` compares the files themselves, so a symlink to the new binary, a
+# trailing slash or a relative PATH entry (which dash reports as relative)
+# does not count as another copy.
 resolved="$(command -v agentops 2>/dev/null || true)"
-case "$resolved" in
-  /*)
-    installed_dir="$(cd "$INSTALL_DIR" && pwd -P)"
-    resolved_dir="$(cd "$(dirname "$resolved")" && pwd -P)"
-    if [ "$resolved_dir" != "$installed_dir" ]; then
-      {
-        echo ""
-        echo "Warning: \`agentops\` on your PATH is ${resolved}, not ${INSTALL_DIR}/agentops."
-        echo "That copy runs instead of the one just installed, including in Claude Code recorder hooks"
-        echo "(which use PATH unless AGENTOPS_BIN is set). To fix it, do one of:"
-        echo "  - remove the other copy: rm ${resolved}"
-        echo "  - put ${INSTALL_DIR} before $(dirname "$resolved") on your PATH"
-        echo "  - reinstall there: curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | AGENTOPS_INSTALL_DIR=$(dirname "$resolved") sh"
-      } >&2
-    fi
-    ;;
-esac
+if [ -n "$resolved" ] && [ -f "$resolved" ] && ! [ "$resolved" -ef "${INSTALL_DIR}/agentops" ]; then
+  case "$resolved" in
+    /*) ;;
+    *) resolved="$(pwd -P)/${resolved}" ;;
+  esac
+  other_dir="$(dirname "$resolved")"
+  # Shell-quote a path for the copy-paste commands below.
+  quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+  {
+    echo ""
+    echo "Warning: \`agentops\` on your PATH is ${resolved}, not ${INSTALL_DIR}/agentops."
+    echo "That copy runs instead of the one just installed, including in Claude Code recorder hooks"
+    echo "(which use PATH unless AGENTOPS_BIN is set). To fix it, do one of:"
+    echo "  - remove the other copy: rm $(quote "$resolved")"
+    echo "  - put ${INSTALL_DIR} before ${other_dir} on your PATH"
+    echo "  - reinstall there: curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | AGENTOPS_INSTALL_DIR=$(quote "$other_dir") sh"
+  } >&2
+fi

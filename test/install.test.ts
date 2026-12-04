@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -31,7 +31,8 @@ test("a user install creates its destination without sudo and cleans up incomple
 function shadowSetup() {
   const root = mkdtempSync(join(tmpdir(), "agentops-install-shadow-"));
   const tools = join(root, "tools");
-  const older = join(root, "older bin");
+  // A space and an apostrophe, so the suggested commands must quote the path.
+  const older = join(root, "older bin's");
   const target = join(root, "target");
   const temp = join(root, "temp");
   for (const dir of [tools, older, target, temp]) mkdirSync(dir);
@@ -39,12 +40,44 @@ function shadowSetup() {
   chmodSync(join(tools, "curl"), 0o755);
   writeFileSync(join(older, "agentops"), "#!/bin/sh\necho old\n");
   chmodSync(join(older, "agentops"), 0o755);
-  const run = (path: string, installDir = target) => spawnSync("sh", [join(import.meta.dir, "../install.sh")], {
+  const run = (path: string, installDir = target, shell = "sh") => spawnSync(shell, [join(import.meta.dir, "../install.sh")], {
     encoding: "utf8",
+    cwd: root,
     env: { ...process.env, PATH: path, TMPDIR: temp, AGENTOPS_INSTALL_DIR: installDir, AGENTOPS_VERSION: "v0" },
   });
-  return { tools, older, target, run };
+  return { root, tools, older, target, run };
 }
+
+test("install.sh stays executable", () => {
+  expect(statSync(join(import.meta.dir, "../install.sh")).mode & 0o111).toBe(0o111);
+});
+
+test("the suggested removal command works on a path with a space and an apostrophe", () => {
+  const { tools, older, target, run } = shadowSetup();
+  const { stderr } = run([tools, older, target, "/usr/bin", "/bin"].join(":"));
+  const command = stderr.split("\n").find((line) => line.includes("remove the other copy: "))?.split("remove the other copy: ")[1];
+  expect(command).toBeDefined();
+  expect(existsSync(join(older, "agentops"))).toBe(true);
+  expect(spawnSync("sh", ["-c", command as string]).status).toBe(0);
+  expect(existsSync(join(older, "agentops"))).toBe(false);
+  expect(stderr).toContain(`AGENTOPS_INSTALL_DIR='${older.replace("'", "'\\''")}' sh`);
+});
+
+test("no warning when the PATH entry is a symlink to the installed binary", () => {
+  const { root, tools, older, target, run } = shadowSetup();
+  const links = join(root, "links");
+  mkdirSync(links);
+  symlinkSync(join(target, "agentops"), join(links, "agentops"));
+  expect(run([tools, links, older, target, "/usr/bin", "/bin"].join(":")).stderr).not.toContain("Warning");
+});
+
+test.skipIf(!existsSync("/bin/dash"))("warns under dash when a relative PATH entry finds the older copy", () => {
+  const { tools, target, run } = shadowSetup();
+  const result = run([tools, "older bin's", target, "/usr/bin", "/bin"].join(":"), target, "/bin/dash");
+  expect(result.status).toBe(0);
+  expect(result.stderr).toContain("Warning: `agentops` on your PATH is /");
+  expect(result.stderr).toContain("older bin's/agentops");
+});
 
 test("warns, naming both paths, when an older agentops earlier on PATH shadows the install", () => {
   const { tools, older, target, run } = shadowSetup();
