@@ -1,7 +1,7 @@
 # Roadmap: v3.2 and later
 
 Status: **proposed**. Nothing below is committed until it has a tracking issue
-and a milestone. Last reviewed: 2026-12-02.
+and a milestone. Last reviewed: 2026-12-04.
 
 The v1.x–v3.1 roadmaps are complete and archived in
 [docs/archive/ROADMAP.md](archive/ROADMAP.md) and
@@ -32,11 +32,38 @@ ordered tasks:
 
 | Release | Milestone | Answers |
 |---------|-----------|---------|
-| v3.3.0 | Recorder: Claude Code plugin using documented hooks, with redaction at write time and hash-chained per-session spools. **In v3.4.0 as a preview**; leaves preview when the dogfood gate (T1.9) passes | What did this session do? (no manual capture) |
-| v3.4.0 | Evidence ledger: claims cite events as supported/unsupported/contradicted; retry/stall rules; blocked-attempt policy (the v3.2 carry-over). **Shipped 2026-12-02**; the new claim categories (T2.2) move to a later release | Did its claims have evidence? |
+| v3.3.0 | Recorder: Claude Code plugin using documented hooks, with redaction at write time and hash-chained per-session spools. **In v3.4.x as a preview**; leaves preview when the installed pilot (T1.9, #157) passes. The pilot runs 2026-12-02 to 2026-12-09 | What did this session do? (no manual capture) |
+| v3.4.0 | Evidence ledger: claims cite events as supported/unsupported/contradicted/stale/unverified; retry/stall rules; blocked-attempt policy (the v3.2 carry-over). **Shipped 2026-12-02**, with patch releases v3.4.1–v3.4.6 on 2026-12-03 and 2026-12-04 (see below). The new claim categories (T2.2) move to a later release | Did its claims have evidence? |
 | v3.5.0 | Provenance: `agentops blame`, commit to session mapping | Which session wrote this line? |
 | v3.6.0 | Integrity: `agentops verify`, offline evidence bundles | Has the record been altered? |
 | v3.7.0 | Telemetry: `agentops trends`, dashboard trends, OTLP export | Where do agents retry, stall or skip verification? |
+
+### Sequence after the 2026-12-03 review (#190)
+
+The 2026-12-03 review opened six fixes (#184–#189) and set the order of the
+work that follows them in #190. Completion evidence lives on the owning issues.
+
+| Step | Work | State (2026-12-04) |
+|------|------|--------------------|
+| Fixes | Literal Codex verification commands and explicit skipped checks (#184, #187); repository policy in dashboard readiness (#185); `gates.requiredPassingChecks` (#186); a reproducible binary-only quickstart (#188); read-only MCP lookups that report the compiled version (#189) | Shipped in v3.4.1 |
+| 1 | Qualify the packaged build: fresh binary-only install, quickstart, both gate exits, dashboard, PR report and the real GitHub Action | Done for v3.4.5 and v3.4.6: fresh install and both gate exits on macOS arm64 and Debian x64; installed dashboard and PR report on macOS; candidate matrix and composite Action on hosted Ubuntu |
+| 2 | Make provider compatibility repeatable: reduce current Codex and Claude Code test runs to reviewed synthetic fixtures for release acceptance | Done: rerun and edit-after-test cases for both providers run under default and strict policies (v3.4.2–v3.4.4) |
+| 3 | Complete the recorder pilot (#157): reconcile captured, interrupted and imported sessions; recovery and selective removal in a checkout and a linked worktree; hook p95 against 50 ms | In progress until 2026-12-09 |
+| 4 | Evaluate adoption, then schedule provenance: reviewer usefulness, false blocks and false passes, whether the Action can be a required check; then v3.5 (#152) | Waits on step 3 |
+
+Patch releases from the same review cycle also fixed Claude reruns with
+`2>&1` (v3.4.2), Codex inspection counts (v3.4.3), recorder enablement
+diagnostics and changed paths in PR reports (v3.4.4), release-audit defects
+(v3.4.5, #206) and legacy spool recovery during upgrades (v3.4.6, #209).
+
+Open questions for the pilot decision, not yet committed:
+
+- Hook latency met the 50 ms p95 budget with v3.4.6 (42.6 and 47.2 ms), but
+  earlier runs of v3.4.4 and v3.4.5 measured 56–62 ms. Repeatability is unsettled.
+- A focused run such as `bun test <file>` does not support a claim under the
+  default exact-command policy, so a correct scoped claim is blocked.
+- The installer does not warn when an older `agentops` earlier on PATH shadows
+  the new binary, which the recorder hooks then keep running (#211).
 
 The sections below on policy packs, evidence-backed review and OTLP move after
 v3.7.0. OTLP export folds into the v3.7.0 telemetry milestone. The original
