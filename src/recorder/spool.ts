@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { eventHash, eventIdFor } from "../eventChain";
@@ -86,19 +86,28 @@ export function existingLegacyPath(dir: string, sessionId: string): string | und
   return path;
 }
 
-/** Return an old-style spool only when every chain record identifies this original ID. */
-export function legacySpoolPath(dir: string, sessionId: string): string | undefined {
-  const path = existingLegacyPath(dir, sessionId);
-  if (!path) return;
+export function recoverySessionId(sessionId: string): string {
+  return `recorder~recovery~${sha256(sessionId)}`;
+}
+
+export function recoverySpool(path: string): string {
+  return path.replace(/\.jsonl$/, ".recovery.jsonl");
+}
+
+export function linksUnavailable(error: unknown): boolean {
+  return ["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "");
+}
+
+/** Inspect without treating the surviving prefix of a damaged spool as proof of exclusive ownership. */
+export function legacySpoolOwnership(path: string, sessionId: string): "owned" | "foreign" | "ambiguous" {
   // A missing, unreadable, or mixed historical spool cannot supply proof
   // of exclusive ownership. Propagate read errors so removal cannot claim success.
   const { records, invalidLines } = parseSpool(readFileSync(path, "utf8"));
   const storedId = recordedSessionId(sessionId);
   const matches = records.filter((r) => typeof r.seq === "number" &&
     (r.eventId === eventIdFor(sessionId, r.seq) || (r.sessionId === storedId && r.eventId === eventIdFor(storedId, r.seq)))).length;
-  if (!records.length || (matches > 0 && (matches !== records.length || invalidLines.length)))
-    throw new Error("Legacy spool ownership is ambiguous. Inspect the local spool before removing it manually");
-  if (matches) return path;
+  if (!records.length || invalidLines.length || (matches > 0 && matches !== records.length)) return "ambiguous";
+  return matches ? "owned" : "foreign";
 }
 
 export function spoolPath(dir: string, sessionId: string): string | null {
@@ -186,20 +195,33 @@ export function appendRecord(dir: string, sessionId: string, record: RawEvent, o
   // historical lock, so both versions serialize on that lock while the old
   // name exists. Ownership is verified once before publishing a hard link.
   const append = (delivery?: Delivery): AppendResult => {
-    const write = () => appendLocked(path, sessionId, delivery ? { ...record, deliveryId: delivery.id } : record, settings.maxRecordBytes, delivery);
+    const tagged = delivery ? { ...record, deliveryId: delivery.id } : record;
+    const write = (target = path) => appendLocked(target, recordedSessionId(sessionId), tagged, settings.maxRecordBytes, delivery);
+    const recovery = recoverySpool(path);
+    const continuePartial = () => appendLocked(recovery, recoverySessionId(sessionId), tagged, settings.maxRecordBytes, delivery);
+    if (statSync(recovery, { throwIfNoEntry: false })) return continuePartial();
     const legacy = existingLegacyPath(dir, sessionId);
     if (!legacy) return write();
-    const locked = withSpoolFileLock(legacy, () => {
+    const appendLegacy = () => {
       const old = statSync(legacy, { bigint: true, throwIfNoEntry: false });
       if (!old) return write();
       const current = statSync(path, { bigint: true, throwIfNoEntry: false });
       if (current?.dev === old.dev && current.ino === old.ino) return write();
-      if (legacySpoolPath(dir, sessionId)) {
-        if (current) throw new Error("Both recorder spool names contain independent chains. Review the two spools before continuing.");
+      const ownership = legacySpoolOwnership(legacy, sessionId);
+      if (ownership === "foreign") return write();
+      if (ownership === "ambiguous" || current) return continuePartial();
+      try {
         linkSync(legacy, path);
+      } catch (error) {
+        // Both releases already take the historical append lock. A volume
+        // without hard links can keep using its single verified spool.
+        if (linksUnavailable(error)) return write(legacy);
+        throw error;
       }
       return write();
-    }, settings);
+    };
+    if (delivery?.lockedLegacy === legacy) return appendLegacy();
+    const locked = withSpoolFileLock(legacy, appendLegacy, settings);
     if (locked.ok) return locked.value;
     if (locked.reason === "forgetting") return { ok: false, reason: "lock-timeout", detail: locked.detail };
     return fail(dir, sessionId, locked.reason === "lock-timeout" ? "lock-timeout" : "write-failed", locked.detail);
@@ -225,12 +247,11 @@ export function appendRecord(dir: string, sessionId: string, record: RawEvent, o
   }
 }
 
-function appendLocked(path: string, sessionId: string, record: RawEvent, maxRecordBytes: number, delivery?: Delivery): AppendResult {
+function appendLocked(path: string, id: string, record: RawEvent, maxRecordBytes: number, delivery?: Delivery): AppendResult {
   const prior = delivery?.prior(path);
   if (prior) return { ok: true, path, seq: prior.seq, hash: prior.hash, truncated: prior.truncated };
   const tail = readTail(path);
   const seq = tail ? tail.seq + 1 : 1;
-  const id = recordedSessionId(sessionId);
   let linked: RawEvent = { ...record, sessionId: id, eventId: eventIdFor(id, seq), seq, prevHash: tail ? tail.hash : null };
   linked.hash = eventHash(linked);
   let line = JSON.stringify(linked);
@@ -508,9 +529,8 @@ function acquireLock(lockPath: string, timeoutMs: number, staleMs: number): "acq
       if (owner.isDirectory()) {
         const { recoverAbandonedForgetLock } = require("./forgetLock") as typeof import("./forgetLock");
         if (recoverAbandonedForgetLock(lockPath)) continue;
-        return "forgetting";
-      }
-      if (Date.now() - owner.mtimeMs > staleMs) {
+        if (!existsSync(join(lockPath, "writer"))) return "forgetting";
+      } else if (Date.now() - owner.mtimeMs > staleMs) {
         unlinkSync(lockPath);
         continue;
       }

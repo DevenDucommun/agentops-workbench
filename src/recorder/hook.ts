@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { defaultStateDir, enrolledRoots } from "./enrollment";
-import { appendHookPayload, writeRecorderError, writeSpoolError } from "./spool";
+import { appendHookPayload, spoolPath, writeRecorderError, writeSpoolError } from "./spool";
 
 // `agentops hook <event>`: the Claude Code command-hook entry (spec R1.1-R1.4).
 // Reads one hook payload from stdin, records it when the repository is
@@ -11,7 +11,7 @@ import { appendHookPayload, writeRecorderError, writeSpoolError } from "./spool"
 // latency budget).
 
 export type HookOutcome =
-  | { recorded: true; seq: number; repository: string; checkout: string; cwd: string; spoolFile: string; hookEventName: string }
+  | { recorded: true; seq: number; repository: string; checkout: string; cwd: string; spoolFile: string; errorSpool?: string; hookEventName: string }
   | { recorded: false; reason: "malformed-input" | "not-enrolled" | "append-failed"; detail?: string };
 
 export type HookOptions = { deliveryTicket?: string; stateDir?: string; env?: NodeJS.ProcessEnv };
@@ -42,7 +42,7 @@ export function handleHook(eventArg: string | undefined, stdinText: string, opti
     gitCommit: observedPush(payload, cwd)
   });
   if (result.ok) {
-    return { recorded: true, seq: result.seq, repository, checkout: roots.checkout, cwd, spoolFile: result.path, hookEventName: String(payload.hook_event_name ?? "") };
+    return { recorded: true, seq: result.seq, repository, checkout: roots.checkout, cwd, spoolFile: result.path, errorSpool: spoolPath(join(stateDir, "spool"), String(payload.session_id)) ?? undefined, hookEventName: String(payload.hook_event_name ?? "") };
   }
   return { recorded: false, reason: "append-failed", detail: result.detail };
 }
@@ -167,7 +167,7 @@ export async function ingestAfterSessionEnd(outcome: HookOutcome, _stateDir: str
       throw error;
     }
   } catch (error) {
-    writeSpoolError(outcome.spoolFile, "ingest-failed", error instanceof Error ? error.message : String(error));
+    writeSpoolError(outcome.errorSpool ?? outcome.spoolFile, "ingest-failed", error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -200,7 +200,7 @@ export async function verdictAfterStop(outcome: HookOutcome, _stateDir: string, 
     return verdictJson(turnVerdict(outcome.spoolFile, { repoRoot: outcome.checkout, dbPath, configPath, allowRaw: storeRawPayload(outcome.repository, outcome.checkout) }));
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code === "SPOOL_GONE") return null;
-    writeSpoolError(outcome.spoolFile, "verdict-failed", error instanceof Error ? error.message : String(error));
+    writeSpoolError(outcome.errorSpool ?? outcome.spoolFile, "verdict-failed", error instanceof Error ? error.message : String(error));
     return null;
   }
 }

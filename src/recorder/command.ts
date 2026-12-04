@@ -1,8 +1,8 @@
 import { appendFileSync, existsSync, readdirSync, statSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { defaultStateDir, enrolledRepository, enrollRepository, findRepositoryRoots, unenrollRepository } from "./enrollment";
-import { withForgetLocks } from "./forgetLock";
-import { forgottenPath, legacySpoolPath, recordedSessionId, spoolGeneration, spoolPath, unforget } from "./spool";
+import { withRecorderLocks } from "./forgetLock";
+import { existingLegacyPath, forgottenPath, legacySpoolOwnership, recordedSessionId, recoverySessionId, recoverySpool, spoolGeneration, spoolPath, unforget } from "./spool";
 
 // `agentops recorder enable|disable|status|forget` (spec R1.7). Dispatched from
 // src/main.ts like `hook`, so it works in the release binary and `bun run
@@ -174,18 +174,22 @@ async function forgetSession(sessionId: string, stores: string[], spoolDir: stri
   // the same moment would otherwise recreate the spool mid-chain after it was
   // deleted. A held lock is never reclaimed, however old (a slow writer may still
   // be running); forget waits briefly, then gives up and deletes nothing.
-  let locked: ReturnType<typeof withForgetLocks<string[]>>;
+  let locked: ReturnType<typeof withRecorderLocks<{ removed: string[]; warning?: string }>>;
   try {
     const spool = spoolPath(spoolDir, sessionId) as string;
-    const legacy = legacySpoolPath(spoolDir, sessionId);
-    const paths = legacy ? [spool, legacy] : [spool];
-    locked = withForgetLocks(spoolDir, paths, FORGET_LOCK_TIMEOUT_MS, () => {
+    const recovery = recoverySpool(spool);
+    const legacy = existingLegacyPath(spoolDir, sessionId);
+    // The canonical lock serializes both current spool names.
+    const paths = legacy ? [spool, recovery, legacy] : [spool, recovery];
+    locked = withRecorderLocks(spoolDir, paths, FORGET_LOCK_TIMEOUT_MS, () => {
       const removed: string[] = [];
       // Exact names only: on a case-insensitive volume another spelling of the id
       // would otherwise reach this session's spool while SQLite matches exactly.
       const present = existingExactly(spoolDir);
       // Revalidate legacy ownership after locking the old name.
-      const owned = paths.filter((path) => path === spool || path === legacySpoolPath(spoolDir, sessionId));
+      const ownership = legacy && existingLegacyPath(spoolDir, sessionId) ? legacySpoolOwnership(legacy, sessionId) : undefined;
+      const partial = ownership === "ambiguous";
+      const owned = partial ? [recovery] : [spool, recovery, ...(legacy && ownership === "owned" ? [legacy] : [])];
       // Record the generation being removed before the rows go: an import of it
       // that is already running checks this inside its write transaction, so it
       // either commits before the delete below or stores nothing.
@@ -229,7 +233,9 @@ async function forgetSession(sessionId: string, stores: string[], spoolDir: stri
           // Exact id only. A redacted id is shared by every id of its kind, so it
           // never identifies one session.
           const changes = open.map((db) => {
-            let count = db.query("DELETE FROM sessions WHERE id = CAST(? AS TEXT)").run(Buffer.from(recordedSessionId(sessionId))).changes;
+            const remove = db.query("DELETE FROM sessions WHERE id = CAST(? AS TEXT)");
+            let count = remove.run(Buffer.from(recoverySessionId(sessionId))).changes;
+            if (!partial) count += remove.run(Buffer.from(recordedSessionId(sessionId))).changes;
             for (const hash of cappedHeads) {
               count += db.query(`DELETE FROM sessions WHERE source_adapter = 'claude-hooks'
                 AND substr(id, -33, 1) IN ('-', '_', '~') AND substr(id, -32) NOT GLOB '*[^a-f0-9]*'
@@ -257,7 +263,10 @@ async function forgetSession(sessionId: string, stores: string[], spoolDir: stri
         rmSync(file, { force: true });
         removed.push(file);
       }
-      return removed;
+      if (!partial) return { removed };
+      const errors = spool.replace(/\.jsonl$/, ".errors.jsonl");
+      const sidecar = present.has(basename(errors)) ? ` Retained recorder errors: ${errors}.` : "";
+      return { removed, warning: `Legacy spool ownership is ambiguous. The earlier spool and historical session rows remain for manual review.${sidecar}\n` };
     });
   } catch (error) {
     // Listing, reading and the store delete fail before anything is removed; run
@@ -274,12 +283,12 @@ async function forgetSession(sessionId: string, stores: string[], spoolDir: stri
       exitCode: 1
     };
   }
-  const removed = locked.value;
+  const { removed, warning } = locked.value;
   const result = removed.length
     ? `Removed:\n${removed.map((item) => `- ${item}`).join("\n")}`
     : `Nothing recorded for session ${sessionId} in the checked locations.`;
   const checked = stores.map((store) => `- ${store}`).join("\n");
-  return { stdout: `${result}\nStore paths checked:\n${checked}\nSpool directory checked: ${spoolDir}\n`, exitCode: 0 };
+  return { stdout: `${result}\nStore paths checked:\n${checked}\nSpool directory checked: ${spoolDir}\n`, stderr: warning, exitCode: warning ? 1 : 0 };
 }
 
 /** How long forget waits for a hook to finish appending before giving up. */
