@@ -177,9 +177,9 @@ function prCommandLine(run: CommandRecord): string {
 function gitPathList(changes: GitChange[]): string {
   if (!changes.length) return "- None.";
   return changes.map(({ path }) => {
-    // Quote whitespace-sensitive names before building the Markdown code span.
+    // Quote literal quotation marks too, so they cannot mimic a quoted name.
     const display = displayGitPath(path);
-    const literal = /[\r\n\t]|^\s|\s$/.test(display) ? JSON.stringify(display) : display;
+    const literal = /["\r\n\t]|^\s|\s$/.test(display) ? JSON.stringify(display) : display;
     return `- ${codeSpan(literal)}`;
   }).join("\n");
 }

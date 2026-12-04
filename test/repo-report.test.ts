@@ -78,12 +78,15 @@ test("PR Markdown identifies matching paths and shows each command's own outcome
       schemaVersion: "agentops.event.v1", ...event
     })).join("\n"));
     ingestTranscript(store, transcript, defaultConfig);
-    const changedPaths = [path, "docs/name\nwith newline.md"].map(path => ({
+    const changedPaths = [path, "docs/name\nwith newline.md", " lead.ts", '" lead.ts"'].map(path => ({
       path, status: "M", additions: null, deletions: null
     }));
     const report = generateGithubRepoComment(store, "pr-evidence", changedPaths);
     expect(report).toContain("### Git Changes Observed In Session\n\n- ``src/add`one.ts``");
     expect(report).toContain('### Git Changes Not Observed In Session\n\n- `"docs/name\\nwith newline.md"`');
+    for (const name of [" lead.ts", '" lead.ts"']) {
+      expect(report).toContain("- `" + JSON.stringify(name) + "`\n");
+    }
     const verification = report.split("### Verification\n\n")[1]!.split("\n\n")[0]!;
     const history = report.split("<summary>Commands run</summary>\n\n")[1]!.split("</details>")[0]!;
     for (const section of [verification, history]) {
