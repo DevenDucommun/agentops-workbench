@@ -26,3 +26,51 @@ test("a user install creates its destination without sudo and cleans up incomple
   expect(run(0).status).toBe(0);
   expect(readFileSync(join(target, "agentops"), "utf8")).toBe("downloaded\n");
 });
+
+// #211: an older agentops earlier on PATH keeps running after an install.
+function shadowSetup() {
+  const root = mkdtempSync(join(tmpdir(), "agentops-install-shadow-"));
+  const tools = join(root, "tools");
+  const older = join(root, "older bin");
+  const target = join(root, "target");
+  const temp = join(root, "temp");
+  for (const dir of [tools, older, target, temp]) mkdirSync(dir);
+  writeFileSync(join(tools, "curl"), '#!/bin/sh\necho downloaded > "$4"\n');
+  chmodSync(join(tools, "curl"), 0o755);
+  writeFileSync(join(older, "agentops"), "#!/bin/sh\necho old\n");
+  chmodSync(join(older, "agentops"), 0o755);
+  const run = (path: string, installDir = target) => spawnSync("sh", [join(import.meta.dir, "../install.sh")], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: path, TMPDIR: temp, AGENTOPS_INSTALL_DIR: installDir, AGENTOPS_VERSION: "v0" },
+  });
+  return { tools, older, target, run };
+}
+
+test("warns, naming both paths, when an older agentops earlier on PATH shadows the install", () => {
+  const { tools, older, target, run } = shadowSetup();
+  const result = run([tools, older, target, "/usr/bin", "/bin"].join(":"));
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain("Installed.");
+  expect(result.stderr).toContain(`Warning: \`agentops\` on your PATH is ${join(older, "agentops")}, not ${join(target, "agentops")}.`);
+  expect(result.stderr).toContain("AGENTOPS_BIN");
+});
+
+test("warns when the install directory is not on PATH but another agentops is", () => {
+  const { tools, older, target, run } = shadowSetup();
+  const result = run([tools, older, "/usr/bin", "/bin"].join(":"));
+  expect(result.status).toBe(0);
+  expect(result.stderr).toContain(`on your PATH is ${join(older, "agentops")}, not ${join(target, "agentops")}`);
+});
+
+test("no warning when the installed copy is the one PATH resolves, even spelled with a trailing slash", () => {
+  const { tools, older, target, run } = shadowSetup();
+  expect(run([tools, target, older, "/usr/bin", "/bin"].join(":")).stderr).not.toContain("Warning");
+  expect(run([tools, target, older, "/usr/bin", "/bin"].join(":"), target + "/").stderr).not.toContain("Warning");
+});
+
+test("no warning when agentops is not on PATH at all", () => {
+  const { tools, run } = shadowSetup();
+  const result = run([tools, "/usr/bin", "/bin"].join(":"));
+  expect(result.status).toBe(0);
+  expect(result.stderr).not.toContain("Warning");
+});

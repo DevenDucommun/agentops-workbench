@@ -43,7 +43,8 @@ if [ -d "${INSTALL_DIR}/agentops" ]; then
   echo "Cannot install over a directory: ${INSTALL_DIR}/agentops" >&2
   exit 1
 fi
-tmp="$(mktemp)"
+# An explicit template: macOS mktemp ignores TMPDIR without one.
+tmp="$(mktemp "${TMPDIR:-/tmp}/agentops-install.XXXXXX")"
 trap 'rm -f "$tmp"' 0
 echo "Downloading ${asset} (${tag})..."
 curl -fSL "$url" -o "$tmp"
@@ -57,3 +58,25 @@ else
 fi
 
 echo "Installed. Run: agentops --help"
+
+# Warn when PATH resolves `agentops` somewhere else: an older copy earlier on
+# PATH would keep running, including in recorder hooks, which use PATH unless
+# AGENTOPS_BIN is set.
+resolved="$(command -v agentops 2>/dev/null || true)"
+case "$resolved" in
+  /*)
+    installed_dir="$(cd "$INSTALL_DIR" && pwd -P)"
+    resolved_dir="$(cd "$(dirname "$resolved")" && pwd -P)"
+    if [ "$resolved_dir" != "$installed_dir" ]; then
+      {
+        echo ""
+        echo "Warning: \`agentops\` on your PATH is ${resolved}, not ${INSTALL_DIR}/agentops."
+        echo "That copy runs instead of the one just installed, including in Claude Code recorder hooks"
+        echo "(which use PATH unless AGENTOPS_BIN is set). To fix it, do one of:"
+        echo "  - remove the other copy: rm ${resolved}"
+        echo "  - put ${INSTALL_DIR} before $(dirname "$resolved") on your PATH"
+        echo "  - reinstall there: curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | AGENTOPS_INSTALL_DIR=$(dirname "$resolved") sh"
+      } >&2
+    fi
+    ;;
+esac

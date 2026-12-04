@@ -18,6 +18,11 @@ matching binary from the latest GitHub release, and installs it to
 - `AGENTOPS_INSTALL_DIR` — install directory (default `/usr/local/bin`)
 - `AGENTOPS_VERSION` — release tag to install (default: latest)
 
+When upgrading, check that your PATH finds the new copy. If an older `agentops`
+comes earlier on PATH, the installer prints a warning that names both paths,
+because that older copy keeps running, including in the Claude Code recorder
+hooks unless `AGENTOPS_BIN` is set.
+
 You can also download a binary directly from the
 [releases page](https://github.com/DevenDucommun/agentops-workbench/releases) and
 put it on your PATH. The binary is self-contained — the Bun runtime and SQLite
