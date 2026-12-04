@@ -60,3 +60,59 @@ test("generates GitHub-ready repo comment without posting", () => {
 
   store.db.close();
 });
+
+test("PR Markdown identifies matching paths and shows each command's own outcome", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentops-pr-evidence-"));
+  const store = openStore(join(dir, "agentops.db"));
+  try {
+    const path = "src/add`one.ts";
+    const events = [
+      { type: "session", id: "pr-evidence" },
+      { type: "file_edit", path, operation: "edit" },
+      { type: "tool_call", toolName: "Bash", command: "bun test", status: "failed", exitCode: 2 },
+      { type: "tool_call", toolName: "Bash", command: "bun test", status: "completed", exitCode: 0 },
+      { type: "tool_call", toolName: "Bash", command: "git status", status: "completed" },
+      { type: "tool_call", toolName: "Bash", command: "bun test inferred", status: "completed", exitCode: 0, provenance: "inferred" }
+    ];
+    const transcript = parseJsonlTranscript("synthetic.jsonl", events.map(event => JSON.stringify({
+      schemaVersion: "agentops.event.v1", ...event
+    })).join("\n"));
+    ingestTranscript(store, transcript, defaultConfig);
+    const changedPaths = [path, "docs/name\nwith newline.md"].map(path => ({
+      path, status: "M", additions: null, deletions: null
+    }));
+    const report = generateGithubRepoComment(store, "pr-evidence", changedPaths);
+    expect(report).toContain("### Git Changes Observed In Session\n\n- ``src/add`one.ts``");
+    expect(report).toContain('### Git Changes Not Observed In Session\n\n- `"docs/name\\nwith newline.md"`');
+    const verification = report.split("### Verification\n\n")[1]!.split("\n\n")[0]!;
+    const history = report.split("<summary>Commands run</summary>\n\n")[1]!.split("</details>")[0]!;
+    for (const section of [verification, history]) {
+      expect(section).toContain("- `bun test` - failed, exit 2\n- `bun test` - completed, exit 0");
+      expect(section).toContain("- `bun test inferred` - inferred, exit 0");
+    }
+    expect(history).toContain("- `git status` - completed, exit code not recorded");
+    expect(verification).not.toContain("git status");
+  } finally {
+    store.db.close();
+  }
+});
+
+test("PR Markdown counts identical privacy notices and retains the stored flag total", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentops-pr-evidence-"));
+  const store = openStore(join(dir, "agentops.db"));
+  try {
+    const transcript = parseJsonlTranscript("fixtures/sample-session.jsonl", readFileSync("fixtures/sample-session.jsonl", "utf8"));
+    ingestTranscript(store, transcript, defaultConfig);
+    const insert = store.db.query("INSERT INTO risk_flags (session_id, severity, category, message) VALUES ('sample-session', ?, ?, ?)");
+    for (const severity of ["medium", "medium", "low"]) insert.run(severity, "privacy-redaction", "Redacted output.");
+    insert.run("medium", "privacy-redaction", "Redacted event.");
+    insert.run("high", "secret-redaction", "Redacted credential.");
+    const report = generateGithubRepoComment(store, "sample-session", []);
+    expect(report).toContain("| Risk flags | 5 |");
+    expect(report).toContain("#### Medium Severity\n\n- **privacy-redaction**: Redacted output. (2 occurrences)\n- **privacy-redaction**: Redacted event.");
+    expect(report).toContain("#### Low Severity\n\n- **privacy-redaction**: Redacted output.");
+    expect(report).toContain("#### High Severity\n\n- **secret-redaction**: Redacted credential.");
+  } finally {
+    store.db.close();
+  }
+});
