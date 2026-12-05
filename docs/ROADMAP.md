@@ -60,10 +60,17 @@ Open questions for the pilot decision, not yet committed:
 
 - Hook latency met the 50 ms p95 budget with v3.4.6 (42.6 and 47.2 ms), but
   earlier runs of v3.4.4 and v3.4.5 measured 56–62 ms. Repeatability is unsettled.
+
+Settled since:
+
 - A focused run such as `bun test <file>` does not support a claim under the
-  default exact-command policy, so a correct scoped claim is blocked.
-- The installer does not warn when an older `agentops` earlier on PATH shadows
-  the new binary, which the recorder hooks then keep running (#211).
+  default exact-command policy, so a correct scoped claim is blocked. This is
+  the documented trade-off (evidence trust model, rules 3 and 4): a repository
+  adds the narrower form to `evidence.supportCommands`, and scoped claims wait
+  for the claim manifest (rule 6). The gate now says such a claim rests on an
+  observed run that cannot support it, not on inferred evidence.
+- The installer warns when an older `agentops` earlier on PATH shadows the new
+  binary (#211, fixed in #213).
 
 The sections below on policy packs, evidence-backed review and OTLP move after
 v3.7.0. OTLP export folds into the v3.7.0 telemetry milestone. The original

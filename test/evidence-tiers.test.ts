@@ -227,6 +227,19 @@ describe("evidence tiers (rule 1) and the unverified verdict (rule 2)", () => {
     expect(result.gate.status).toBe("failed");
   });
 
+  test("the unverified-claims check says whether a claim rests on an observed run or on inferred evidence", () => {
+    // #157 pilot: an observed, passing focused run outside the configured list was summarized as inferred evidence.
+    const focused = run([session("focused"), shell("bun test test/math.test.ts", "completed", 0), final("The math tests pass.")], "focused.jsonl");
+    expect(focused.claim).toMatchObject({ verdict: "unverified", cited: { command: "bun test test/math.test.ts", tier: "observed" } });
+    const check = focused.gate.checks.find((c) => c.id === "unverified-claims");
+    expect(check).toMatchObject({ label: "Unverified claims", status: "failed", observed: 1 });
+    expect(check?.message).toBe("1 unverified claim: test (observed run that cannot support it).");
+    expect(check?.message).not.toContain("inferred");
+
+    const pasted = audit(transcript, mkdtempSync(join(tmpdir(), "agentops-tiers-")), defaultConfig);
+    expect(pasted.gate.checks.find((c) => c.id === "unverified-claims")?.message).toBe("1 unverified claim: test (inferred evidence only).");
+  });
+
   test("gates.allowUnverifiedClaims passes the gate but still reports the claim as unverified", () => {
     const config = { ...defaultConfig, gates: { ...defaultConfig.gates, allowUnverifiedClaims: true, requireVerification: false } };
     const inferred = { schemaVersion: V, type: "tool_call", toolName: "Bash", input: { cmd: "bun test" }, status: "inferred", provenance: "inferred", exitCode: 0 };

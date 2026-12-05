@@ -52,8 +52,12 @@ Default gates fail when:
 - more than `gates.maxBlockedAttempts` (default 2) risky commands were blocked
 - final success or test/lint/typecheck/build claims are unsupported,
   contradicted or stale
-- a claim is backed only by inferred evidence (`unverified-claims`, unless
-  `gates.allowUnverifiedClaims` is set)
+- a claim is unverified (`unverified-claims`, unless
+  `gates.allowUnverifiedClaims` is set): its only matching evidence is
+  inferred, or is an observed run that cannot support it, such as a narrowed
+  `bun test a.test.ts` that is not one of the configured commands word for
+  word. The check's message says which. To count a narrower form, add it to
+  `evidence.supportCommands`.
 - generated-file churn is above the configured threshold
 
 An unfinished command, including a Claude tool call without a result or a Codex start without a completion, cannot satisfy a verification requirement. A recorded failure proves the check ran. The verification gate reports its failure count, and a later success claim is checked against the ledger.
