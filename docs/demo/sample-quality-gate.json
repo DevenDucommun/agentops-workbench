@@ -30,7 +30,7 @@
     },
     {
       "id": "unverified-claims",
-      "label": "Claims backed only by inferred evidence",
+      "label": "Unverified claims",
       "status": "passed",
       "message": "0 observed.",
       "observed": 0,

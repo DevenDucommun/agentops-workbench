@@ -162,13 +162,20 @@ export function evaluateSessionChecks(
   const unverified = ledger.claims.filter((claim) => claim.verdict === "unverified");
   const optIn = config.gates.allowUnverifiedClaims ? unverifiedClaimsOptIn(session.source_adapter) : null;
   const allowed = optIn?.allowed === true;
+  // An unverified claim cites its latest matching run: either an observed run
+  // that cannot support it (not a configured command word for word, or not a
+  // shell execution) or an inferred one. Name that run's tier, so a policy block
+  // does not read as a capture gap. Earlier matching runs may differ, so the
+  // message describes only the latest one.
+  const basis = (claim: (typeof unverified)[number]) =>
+    claim.cited?.tier === "observed" ? "latest matching run observed, but cannot support it" : "latest matching run inferred";
   checks.push({
     id: "unverified-claims",
-    label: "Claims backed only by inferred evidence",
+    label: "Unverified claims",
     status: unverified.length === 0 || allowed ? "passed" : "failed",
     message: unverified.length === 0
       ? "0 observed."
-      : `${unverified.length} unverified claim${unverified.length === 1 ? "" : "s"}${allowed ? " (allowed by gates.allowUnverifiedClaims)" : optIn ? ` (${optIn.reason})` : ""}: ${unverified.map((claim) => claim.label).join(", ")}.`,
+      : `${unverified.length} unverified claim${unverified.length === 1 ? "" : "s"}${allowed ? " (allowed by gates.allowUnverifiedClaims)" : optIn ? ` (${optIn.reason})` : ""}: ${unverified.map((claim) => `${claim.label} (${basis(claim)})`).join(", ")}.`,
     observed: unverified.length,
     threshold: allowed ? "allowed" : "<= 0"
   });
