@@ -49,7 +49,7 @@ work that follows them in #190. Completion evidence lives on the owning issues.
 | 1 | Qualify the packaged build: fresh binary-only install, quickstart, both gate exits, dashboard, PR report and the real GitHub Action | Done for v3.4.5 and v3.4.6: fresh install and both gate exits on macOS arm64 and Debian x64; installed dashboard and PR report on macOS; candidate matrix and composite Action on hosted Ubuntu |
 | 2 | Make provider compatibility repeatable: reduce current Codex and Claude Code test runs to reviewed synthetic fixtures for release acceptance | Done: rerun and edit-after-test cases for both providers run under default and strict policies (v3.4.2–v3.4.4) |
 | 3 | Complete the recorder pilot (#157): reconcile captured, interrupted and imported sessions; recovery and selective removal in a checkout and a linked worktree; hook p95 against 50 ms | In progress until 2026-12-09 |
-| 4 | Evaluate adoption, then schedule provenance: reviewer usefulness, false blocks and false passes, whether the Action can be a required check; then v3.5 (#152) | Waits on step 3 |
+| 4 | Run the [PR handoff trial](#pr-handoff-trial), assess false blocks and false passes, and decide whether the Action can be a required check before scheduling v3.5 (#152) | Waits on step 3 |
 
 Patch releases from the same review cycle also fixed Claude reruns with
 `2>&1` (v3.4.2), Codex inspection counts (v3.4.3), recorder enablement
@@ -68,6 +68,22 @@ Open questions for the pilot decision, not yet committed:
 The sections below on policy packs, evidence-backed review and OTLP move after
 v3.7.0. OTLP export folds into the v3.7.0 telemetry milestone. The original
 text is kept for scope reference.
+
+### PR handoff trial
+
+Give an independent reviewer the generated Markdown for one real PR. The
+report should distinguish what a passing command established from what the
+repository still requires before merge. For example, a passing single-file
+test supports the claim that those tests passed. If the full suite is
+required and has no recorded result, list its command as outstanding.
+If a relevant file changed after a pass, identify the file, the earlier
+check, and the command to rerun.
+
+The trial passes when the reviewer can identify what passed, what changed
+afterward, and which check to run next (if any) using the report alone.
+Compare the answers with the recorded commands, exits, edit order, and
+repository policy. Record any mismatch or need to open the transcript in
+the [pilot findings](https://github.com/DevenDucommun/agentops-workbench/issues/157).
 
 ## Shipped in v3.2.0: maintenance
 
