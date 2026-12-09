@@ -1,10 +1,10 @@
 import type { AgentOpsConfig } from "./config";
 import { defaultConfig } from "./config";
-import { isVerificationCommand } from "./analyzer";
+import { isVerificationCommand, sessionVerification } from "./analyzer";
 import { sessionActivity } from "./sessionActivity";
-import { evaluateQualityGate, formatGateGithub } from "./gate";
-import { type ClaimsLedger, commandOutcome, getClaimsLedger, hasRecordedOutcome, type LedgerEvidence } from "./ledger";
-import { getCommands, getEvents, getFileChanges, getRiskFlags, getSession, getUsageSummary, type Store } from "./store";
+import { evaluateQualityGate, formatGateGithub, type GateResult } from "./gate";
+import { type ClaimsLedger, commandOutcome, getClaimsLedger, getCommandContext, getRunStartRows, hasRecordedOutcome, type LedgerEvidence } from "./ledger";
+import { getCommands, getEvents, getFileChanges, getUnconfirmedFileEvents, getRiskFlags, getSession, getUsageSummary, type Store } from "./store";
 import { displayGitPath, type GitChange } from "./git";
 import type { CommandRecord, UsageSummary } from "./types";
 
@@ -174,19 +174,81 @@ function prCommandLine(run: CommandRecord): string {
   return `- ${codeSpan(run.command)} - ${runLabel(run)}${exit}`;
 }
 
+function gitPathSpan(path: string): string {
+  // Quote literal quotation marks too, so they cannot mimic a quoted name.
+  const display = displayGitPath(path);
+  const literal = /["\r\n\t]|^\s|\s$/.test(display) ? JSON.stringify(display) : display;
+  return codeSpan(literal);
+}
+
 function gitPathList(changes: GitChange[]): string {
   if (!changes.length) return "- None.";
-  return changes.map(({ path }) => {
-    // Quote literal quotation marks too, so they cannot mimic a quoted name.
-    const display = displayGitPath(path);
-    const literal = /["\r\n\t]|^\s|\s$/.test(display) ? JSON.stringify(display) : display;
-    return `- ${codeSpan(literal)}`;
-  }).join("\n");
+  return changes.map(({ path }) => `- ${gitPathSpan(path)}`).join("\n");
+}
+
+/** Compare the latest observed outcome of each check with the last recorded edit. */
+function verificationHandoff(store: Store, data: RepoReportData, config: AgentOpsConfig, gate: GateResult): string {
+  const sessionId = data.session.id;
+  const context = getCommandContext(store, sessionId);
+  const starts = getRunStartRows(context, data.session.source_adapter, data.commands);
+  const linkedResults = data.session.source_adapter === "claude-code-stream-json";
+  const unconfirmed = getUnconfirmedFileEvents(store, sessionId);
+  const timedPaths = new Set<string>();
+  let lastEdit = 0;
+  let lastPath = "";
+  let missingOrder = false;
+  for (const file of data.files) {
+    if (file.eventId === null) {
+      missingOrder = true;
+      continue;
+    }
+    if (unconfirmed.has(file.eventId) || data.session.source_adapter === "forensic-text") continue;
+    timedPaths.add(file.path);
+    const row = (linkedResults && context.resultRowIds.get(file.eventId)) || file.eventId;
+    if (row > lastEdit) {
+      lastEdit = row;
+      lastPath = file.path;
+    }
+  }
+
+  // A project's literal CI script is useful handoff evidence even when its
+  // repository policy does not count it as a required verifier.
+  const summaryConfig = { ...config, evidence: { ...config.evidence, verificationCommands: [...config.evidence.verificationCommands, "ci"] } };
+  const runs = sessionVerification(store, sessionId, data.commands, summaryConfig, context)
+    .filter(run => isVerificationCommand(run, config) || /^(?:bun|npm|pnpm|yarn) run ci$/.test(run.command.trim()));
+  const latest = new Map<string, { run: CommandRecord; end: number }>();
+  for (const run of runs) {
+    const end = (linkedResults && run.eventId !== null && context.resultRowIds.get(run.eventId)) || run.eventId || 0;
+    const prior = latest.get(run.command);
+    if (!prior || end > prior.end || (end === prior.end && commandOutcome(run) === "failed")) {
+      latest.set(run.command, { run, end });
+    }
+  }
+  const passed: string[] = [];
+  const actions: string[] = [];
+  for (const { run } of latest.values()) {
+    const name = codeSpan(run.command);
+    const start = run.eventId === null ? null : starts.get(run.eventId) ?? run.eventId;
+    if (commandOutcome(run) === "failed") actions.push(`Investigate the failed check ${name}.`);
+    else if (missingOrder || start === null) actions.push(`Confirm when ${name} passed relative to the edits.`);
+    else if (lastEdit && start <= lastEdit) actions.push(`Rerun ${name} after the recorded edit to ${gitPathSpan(lastPath)}.`);
+    else passed.push(name);
+  }
+
+  for (const check of gate.checks) {
+    if (check.status === "failed" && check.id.startsWith("required")) actions.push(`${check.label}: ${check.message}`);
+  }
+  const unmatched = data.gitChanges.filter(change => !timedPaths.has(change.path));
+  if (unmatched.length) actions.push(`Confirm verification for ${unmatched.map(change => gitPathSpan(change.path)).join(", ")}. The capture has no confirmed edit for these paths.`);
+  const label = lastEdit ? "Passed after the last recorded edit" : "Recorded passes";
+  const next = actions.length ? actions.join(" ") : passed.length ? "No rerun indicated by the recorded checks and edits." : "Obtain a recorded verification result.";
+  return `**${label}:** ${passed.length ? passed.join(", ") : "None established."}\n\n**Next:** ${next}`;
 }
 
 function renderGithubRepoComment(store: Store, sessionId: string, gitChanges: GitChange[], config: AgentOpsConfig): string {
   const data = buildRepoReportData(store, sessionId, gitChanges, config);
   const ledger = getClaimsLedger(store, sessionId, config);
+  const gate = evaluateQualityGate(store, sessionId, config, { gitChanges });
   const status = data.risks.some((risk) => risk.severity === "high")
     ? "High-risk findings present"
     : data.risks.length > 0
@@ -195,8 +257,9 @@ function renderGithubRepoComment(store: Store, sessionId: string, gitChanges: Gi
 
   const sections = [
     "## AgentOps Workbench Report",
+    verificationHandoff(store, data, config, gate),
     `**Status:** ${status}`,
-    formatGateGithub(evaluateQualityGate(store, sessionId, config, { gitChanges })).trim(),
+    formatGateGithub(gate).trim(),
     table([
       ["Session", data.session.id],
       ["Task", data.session.task ?? "Unknown"],

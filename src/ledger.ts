@@ -587,7 +587,8 @@ function readClaimsLedger(store: Store, sessionId: string, config: AgentOpsConfi
   for (const row of rows) {
     if (row.eventUid !== null) eventIds.set(row.id, row.eventUid);
   }
-  const { resultRowIds, toolNames, eventTypes, hookStartRows, invocationKeys } = getCommandContext(store, sessionId);
+  const context = getCommandContext(store, sessionId);
+  const { resultRowIds, toolNames, eventTypes } = context;
   const adapter = store.db.query("SELECT source_adapter AS sourceAdapter FROM sessions WHERE id = CAST($sid AS TEXT)").get({ $sid: Buffer.from(sessionId) }) as { sourceAdapter: string | null } | null;
   const linkedStatusIsOutcome = adapter?.sourceAdapter === "claude-code-stream-json";
   const commands = getCommands(store, sessionId);
@@ -599,24 +600,6 @@ function readClaimsLedger(store: Store, sessionId: string, config: AgentOpsConfi
     const step = steps.get(rowId);
     if (step !== undefined && rowId < final.id && (!latestChange || rowId > latestChange.rowId)) {
       latestChange = { rowId, step, path: file.path };
-    }
-  }
-  // Codex emits separate start and completion rows for an invocation. A pass
-  // that overlaps an edit cannot establish which version was tested.
-  const runStarts = hookStartRows;
-  if (latestChange && adapter?.sourceAdapter === "codex-exec-jsonl") {
-    const pending = new Map<string, number>();
-    for (const command of commands) {
-      if (command.eventId === null) continue;
-      const key = invocationKeys.get(command.eventId);
-      if (!key) continue;
-      if (command.status === "in_progress") {
-        if (!pending.has(key)) pending.set(key, command.eventId);
-      } else {
-        const start = pending.get(key);
-        if (start !== undefined) runStarts.set(command.eventId, start);
-        pending.delete(key);
-      }
     }
   }
   // v3.2 kept a 117-code-unit prefix plus "..." when it shortened a response.
@@ -639,7 +622,7 @@ function readClaimsLedger(store: Store, sessionId: string, config: AgentOpsConfi
     sessionId,
     finalEvent: { rowId: final.id, eventId: final.eventUid, text: text ?? summary ?? "", summary },
     latestChange,
-    runStarts,
+    runStarts: getRunStartRows(context, adapter?.sourceAdapter, commands),
     commands,
     linkedStatusIsOutcome,
     sourceAdapter: adapter?.sourceAdapter,
@@ -653,6 +636,28 @@ function readClaimsLedger(store: Store, sessionId: string, config: AgentOpsConfi
     ledger.evidenceLimitation = "This store has only a summary ending at the legacy truncation boundary. Re-import the original capture with agentops audit. If it is unavailable, the full final response cannot be verified.";
   }
   return ledger;
+}
+
+export function getRunStartRows(context: CommandContext, sourceAdapter: string | null | undefined, commands: CommandRecord[]): Map<number, number> {
+  // Codex emits separate start and completion rows for an invocation. A pass
+  // that overlaps an edit cannot establish which version was tested.
+  const runStarts = new Map(context.hookStartRows);
+  if (sourceAdapter === "codex-exec-jsonl") {
+    const pending = new Map<string, number>();
+    for (const command of commands) {
+      if (command.eventId === null) continue;
+      const key = context.invocationKeys.get(command.eventId);
+      if (!key) continue;
+      if (command.status === "in_progress") {
+        if (!pending.has(key)) pending.set(key, command.eventId);
+      } else {
+        const start = pending.get(key);
+        if (start !== undefined) runStarts.set(command.eventId, start);
+        pending.delete(key);
+      }
+    }
+  }
+  return runStarts;
 }
 
 /** What a stored session records about each command row: its linked result row, tool name and event type. */

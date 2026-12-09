@@ -374,7 +374,9 @@ agentops scan-publication
 
 `agentops save pr` compares an ingested session against the current local git
 diff and writes a GitHub-format repo comment (quality-gate status included) to a
-file or stdout. It lists changed paths by whether the session recorded a matching
+file or stdout. The opening lists checks that passed after the last recorded edit, flags earlier checks for rerun, and identifies outstanding verification requirements or gaps in edit coverage.
+
+The detailed report lists changed paths by whether the session recorded a matching
 file change. Verification and command history include the status and stored exit
 code for each run. Missing exit codes and inferred evidence are labeled. Repeated
 privacy-redaction notices with the same severity and message share one line with
