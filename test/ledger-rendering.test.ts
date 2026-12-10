@@ -174,6 +174,8 @@ test("a native Codex test that overlaps an edit requires a rerun started after t
     try {
       const { sessionId } = ingestTranscript(store, resolveAdapter(input).parse(input, defaultConfig), defaultConfig);
       expect(evaluateQualityGate(store, sessionId).status).toBe(expected);
+      const opening = generateGithubRepoComment(store, sessionId, []).split("**Status:**")[0];
+      expect(opening).toContain(expected === "failed" ? "Rerun `bun test`" : "**Passed after the last recorded edit:** `bun test`");
     } finally {
       store.db.close();
     }

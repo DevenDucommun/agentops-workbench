@@ -119,3 +119,38 @@ test("PR Markdown counts identical privacy notices and retains the stored flag t
     store.db.close();
   }
 });
+
+test("PR opening distinguishes a scoped pass, a stale check and an outstanding repository requirement", () => {
+  const store = openStore(join(mkdtempSync(join(tmpdir(), "agentops-pr-handoff-")), "session.db"));
+  try {
+    const shell = (command: string, exitCode = 0) => ({ type: "tool_call", toolName: "Bash", command, status: "completed", exitCode });
+    const edit = { type: "file_edit", path: "src/math.ts", operation: "edit", status: "completed" };
+    const config = { ...defaultConfig, gates: { ...defaultConfig.gates, requiredVerificationCommands: ["lint"] } };
+    const opening = (extra: object[]) => {
+      const events = [
+        { type: "session", id: "handoff" }, shell("bun test"), edit, shell("bun test test/math.test.ts"),
+        { ...shell("bun run lint"), provenance: "inferred" },
+        { ...shell("npm test"), toolName: "Lookup" }, ...extra
+      ];
+      ingestTranscript(store, parseJsonlTranscript("session.jsonl", events.map(event => JSON.stringify({
+        schemaVersion: "agentops.event.v1", ...event
+      })).join("\n")), config);
+      return generateGithubRepoComment(store, "handoff", [{ path: edit.path, status: "M", additions: 1, deletions: 1 }], config)
+        .split("**Status:**")[0];
+    };
+    const stale = opening([]);
+    expect(stale).toContain("**Passed after the last recorded edit:** `bun test test/math.test.ts`");
+    expect(stale).toContain("Rerun `bun test` after the recorded edit to `src/math.ts`");
+    expect(stale).toContain("lint");
+    expect(stale).not.toContain("npm test");
+    const failed = opening([shell("bun test", 1)]);
+    expect(failed).toContain("Investigate the failed check `bun test`");
+    expect(failed).not.toContain("Rerun `bun test`");
+    const fixed = opening([shell("bun test", 1), shell("bun run lint"), shell("bun test"), shell("bun run ci")]);
+    expect(fixed).toContain("`bun run ci`");
+    expect(fixed).toContain("No rerun indicated");
+    expect(fixed).not.toContain("Investigate");
+  } finally {
+    store.db.close();
+  }
+});

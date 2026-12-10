@@ -275,8 +275,8 @@ export function isObservedVerification(command: CommandRecord, config: AgentOpsC
  * executions. A non-shell tool call whose arguments mention a verifier never
  * counts as running it. The gate and the dashboard both use this list.
  */
-export function sessionVerification(store: Store, sessionId: string, commands: readonly CommandRecord[], config: AgentOpsConfig): CommandRecord[] {
-  const { eventTypes, toolNames, resultRowIds } = getCommandContext(store, sessionId);
+export function sessionVerification(store: Store, sessionId: string, commands: readonly CommandRecord[], config: AgentOpsConfig, context = getCommandContext(store, sessionId)): CommandRecord[] {
+  const { eventTypes, toolNames, resultRowIds } = context;
   const adapter = store.db.query("SELECT source_adapter AS sourceAdapter FROM sessions WHERE id = CAST($sid AS TEXT)").get({ $sid: Buffer.from(sessionId) }) as { sourceAdapter: string | null } | null;
   // The same own-outcome rule as the claims ledger (#175): a bare "completed"
   // status with no exit code or linked result does not count.
