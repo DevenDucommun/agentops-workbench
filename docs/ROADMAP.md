@@ -56,14 +56,17 @@ Patch releases from the same review cycle also fixed Claude reruns with
 diagnostics and changed paths in PR reports (v3.4.4), release-audit defects
 (v3.4.5, #206) and legacy spool recovery during upgrades (v3.4.6, #209).
 
+The v3.4.7 patch adds an installer warning for a shadowed executable (#213)
+and puts verification results and next actions first in PR reports (#216).
+The [handoff trial result](https://github.com/DevenDucommun/agentops-workbench/issues/157#issuecomment-7570338684)
+records what a reviewer could determine from the revised report.
+
 Open questions for the pilot decision, not yet committed:
 
 - Hook latency met the 50 ms p95 budget with v3.4.6 (42.6 and 47.2 ms), but
   earlier runs of v3.4.4 and v3.4.5 measured 56–62 ms. Repeatability is unsettled.
 - A focused run such as `bun test <file>` does not support a claim under the
   default exact-command policy, so a correct scoped claim is blocked.
-- The installer does not warn when an older `agentops` earlier on PATH shadows
-  the new binary, which the recorder hooks then keep running (#211).
 
 The sections below on policy packs, evidence-backed review and OTLP move after
 v3.7.0. OTLP export folds into the v3.7.0 telemetry milestone. The original
