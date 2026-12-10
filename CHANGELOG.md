@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.4.7
+
+- PR reports lead with checks that passed after the last recorded edit and identify failed checks, reruns, and outstanding verification requirements.
+- The installer warns when an earlier entry on `PATH` causes the shell to use a different AgentOps executable.
+
 ## v3.4.6
 
 - When damaged or mixed legacy recorder data makes session ownership uncertain, the recorder preserves the original file and captures new events in a separate session. Inspection, reports and the dashboard flag the gap as `recorder-history-gap`.
