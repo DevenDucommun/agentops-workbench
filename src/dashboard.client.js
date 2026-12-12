@@ -136,7 +136,7 @@
         metric("Tokens", data.usage.totalTokens == null ? "—" : fmt.format(data.usage.totalTokens))
       ].join("");
       renderEvidenceQuality(data.evidenceQuality);
-      renderDecision(data.decision);
+      renderDecision(data.decision, data.handoff);
       renderCompareSelect(session.id);
       if (state.compareId) loadComparison();
       else renderComparison(null);
@@ -230,7 +230,7 @@
       return value > 0 ? "+" + value : String(value);
     }
 
-    function renderDecision(decision) {
+    function renderDecision(decision, handoff) {
       const container = document.getElementById("decision");
       if (!decision) {
         container.innerHTML = "";
@@ -243,6 +243,10 @@
             '<div><h3>Merge Readiness</h3><div class="readiness-title">' + escapeHtml(readiness.label) + '</div></div>' +
             '<span class="pill ' + readinessPillClass(readiness.status) + '">' + escapeHtml(readiness.status) + '</span>' +
           '</div>' +
+          '<p><strong>' + escapeHtml(handoff.label) + '</strong> ' + escapeHtml(handoff.passed.join(", ") || "None established.") + '</p>' +
+          '<p>Repository verification: ' + escapeHtml(String(handoff.policyCount)) + ' recorded runs.' +
+            (handoff.additional.length ? ' Outside that count: ' + escapeHtml(handoff.additional.join(", ")) : '') + '</p>' +
+          '<p><strong>Next</strong> ' + escapeHtml(handoff.next) + '</p>' +
           '<ul class="reason-list">' + readiness.reasons.map((reason) => '<li>' + escapeHtml(reason) + '</li>').join("") + '</ul>' +
         '</div>' +
         '<div class="panel">' +

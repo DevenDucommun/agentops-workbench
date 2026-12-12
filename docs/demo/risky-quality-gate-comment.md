@@ -4,6 +4,12 @@
 
 Session: `risky-session`
 
+**Passed after the last recorded edit:** None established.
+
+**Repository verification:** 0 recorded run(s) counted by policy.
+
+**Next:** High-severity risks: 2 observed; maximum allowed is 0. Verification evidence: No observed verification command recorded. Unsupported or inferred final claims: 1 observed; maximum allowed is 0.
+
 | Status | Check | Detail |
 | --- | --- | --- |
 | FAIL | High-severity risks | 2 observed; maximum allowed is 0. |

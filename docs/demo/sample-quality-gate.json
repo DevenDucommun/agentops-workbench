@@ -53,6 +53,15 @@
       "threshold": "<= 0"
     }
   ],
+  "handoff": {
+    "label": "Passed after the last recorded edit",
+    "passed": [
+      "`bun test`"
+    ],
+    "additional": [],
+    "next": "No rerun indicated by the recorded checks and edits.",
+    "policyCount": 1
+  },
   "repo": {
     "changedFiles": 0
   }

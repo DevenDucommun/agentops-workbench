@@ -1,3 +1,4 @@
+import { verificationHandoff, formatHandoff, type Handoff } from "./handoff";
 import { countBlockedAttempts, currentGeneralSuccessFlags, currentLedgerClaimFlags, GENERAL_SUCCESS_CATEGORY, gateHighRiskCount, sessionVerification, verificationTexts, LEDGER_CLAIM_CATEGORIES, UNVERIFIED_CLAIM_CATEGORY } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
 import { defaultConfig } from "./config";
@@ -23,6 +24,7 @@ export type GateResult = {
   status: GateStatus;
   summary: string;
   checks: GateCheck[];
+  handoff: Handoff;
   repo: {
     changedFiles: number;
   };
@@ -66,6 +68,7 @@ function evaluateQualityGateSnapshot(
     status: failed.length > 0 ? "failed" : "passed",
     summary: failed.length > 0 ? `${failed.length} quality gate${failed.length === 1 ? "" : "s"} failed.` : "All quality gates passed.",
     checks,
+    handoff: verificationHandoff(store, session, { ...evidence, gitChanges: options.gitChanges ?? [] }, config, checks),
     repo: {
       changedFiles: options.gitChanges?.length ?? 0
     }
@@ -218,13 +221,15 @@ export function formatGateText(result: GateResult): string {
     `Summary: ${result.summary}`,
     `Git Changed Files: ${result.repo.changedFiles}`,
     "",
+    formatHandoff(result.handoff),
+    "",
     "## Checks",
     ...result.checks.map((check) => `- ${check.status === "passed" ? "PASS" : "FAIL"} ${check.label}: ${check.message}`)
   ];
   return `${lines.join("\n")}\n`;
 }
 
-export function formatGateGithub(result: GateResult, evidence: readonly string[] = []): string {
+export function formatGateGithub(result: GateResult, evidence: readonly string[] = [], includeHandoff = true): string {
   const icon = result.status === "passed" ? "PASS" : "FAIL";
   const rows = result.checks.map((check) => `| ${check.status === "passed" ? "PASS" : "FAIL"} | ${escapeTable(check.label)} | ${escapeTable(check.message)} |`);
   return [
@@ -234,6 +239,7 @@ export function formatGateGithub(result: GateResult, evidence: readonly string[]
     "",
     `Session: \`${result.sessionId}\``,
     "",
+    ...(includeHandoff ? [formatHandoff(result.handoff), ""] : []),
     "| Status | Check | Detail |",
     "| --- | --- | --- |",
     ...rows,
