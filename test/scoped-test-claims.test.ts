@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { parseJsonlTranscript } from "../src/parser";
 import { ingestTranscript, openStore } from "../src/store";
@@ -12,7 +15,7 @@ const declaration = ["```agentops-claims", JSON.stringify([{ kind: "test", comma
 const pass = { type: "command", command, exitCode: 0, status: "completed" };
 
 function audit(events: RawEvent[], content: string) {
-  const store = openStore(":memory:");
+  const store = openStore(join(mkdtempSync(join(tmpdir(), "scoped-claim-")), "session.db"));
   try {
     const transcript = [{ type: "session", id: "scoped" }, ...events, { type: "final_response", content }];
     const input = transcript.map(event => JSON.stringify({ schemaVersion: "agentops.event.v1", ...event })).join("\n");
