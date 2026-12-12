@@ -1,0 +1,34 @@
+# AgentOps Workbench delivery roadmap
+
+## Product outcome
+
+A reviewer opening a PR can tell which checks passed on the proposed change, what each check covered, what remains required, and which command to run next. The product should also say when the capture cannot establish an answer.
+
+Plan from the v3.4.7 baseline. Allow six working weeks from kickoff with one primary engineer, a maintainer responsible for repository policy, and two part-time reviewers available for the trial. Dates, sample sizes and decision thresholds below are proposals. Schedule report improvements independently of the recorder graduation decision. Preserve the existing decision on required checks before scheduling v3.5 line provenance. [Release roadmap](https://github.com/DevenDucommun/agentops-workbench/blob/v3.4.7/docs/ROADMAP.md)
+
+## Delivery sequence
+
+| When | Deliverable and owner | Acceptance and dependency |
+| --- | --- | --- |
+| Week 1 | **Establish the baseline.** The engineer freezes v3.4.7 reports and expected outcomes for a full pass, honest failure, focused pass, edit after pass, successful rerun, and missing evidence. The maintainer starts an independent register of eligible launches and selects real handoffs for the trial. | Expected answers are recorded before reviewers see the reports. Record the original four-command versus three-check ambiguity. Collect human baseline observations before showing revised reports. |
+| Weeks 1–2 | **Ship a clearer PR report.** The engineer shows the observed result, outstanding repository requirements, and next action in the opening. Label passing commands separately from checks counted by policy. Reuse the same facts in Markdown, the CLI, the dashboard, and the Action summary. | All surfaces agree on each fixture. With an honestly reported failed test, the opening shows the failure even if the default evidence policy passes. With a required passing test, the gate fails. The four-command case explains which three checks count. This slice can ship with existing gate behavior. |
+| Week 3 | **Give focused checks accurate credit.** The engineer and maintainer use the planned T2.8 structured-claim investigation to specify which explicit scope the ledger can validate. Start with a single test file and a structured command with its own exit code. Keep broader prose claims and repository requirements visible. | A single-file pass can establish that file's reported check while a required full suite stays outstanding. A declaration alone, pasted output, a missing exit, or a later edit cannot establish a fresh pass. A focused declaration cannot hide an additional full-suite claim. If scope is ambiguous, ship the observed command in the report and defer upgrading the claim verdict. [Evidence trust model](https://github.com/DevenDucommun/agentops-workbench/blob/v3.4.7/docs/specs/forensic-recorder/evidence-trust-model.md) |
+| Week 4 | **Tie verification to the reviewed revision.** The engineer records the revision and available working-tree evidence at verification time. At review time, the CLI and Action compare it with the intended PR head. Display whether the revision matches, has moved, or cannot be established. | Test a clean matching head, a later push from another session, a dirty working tree at the same SHA, and a legacy capture without revision data. Only evidence establishing the reviewed tree may be labeled current. The other cases retain their historical results and identify what needs a rerun. In CI, exercise the actual PR head and a synthetic merge checkout. |
+| Weeks 5–6 | **Run a human handoff trial and decide rollout.** The maintainer owns the decision. Two reviewers independently assess a proposed 12 real handoffs spanning full, focused, failed and stale checks, supplementing missing cases with separately labeled fixtures. | Compare v3.4.7 and candidate reports from the same captures. Give reviewers different versions per handoff and alternate assignments so nobody sees the same case twice. Score answers against independently established command outcomes, edit order and policy. Publish aggregate counts and the rollout decision. |
+
+## Pilot scorecard
+
+| Measure | How to count it | Proposed decision rule |
+| --- | --- | --- |
+| Correct handoff | For each real handoff, score whether the reader identified what passed, whether it applies to the current revision, and the next action. Count a case as correct only when all three answers match the evidence. | Aim for at least 11 of 12 correct on the candidate and at least as many as on the baseline. Show the raw counts and which cases were missed. |
+| False pass or false block | Independently label whether each repository requirement was satisfied. Count each unsafe pass against the number that should have blocked, and each unnecessary block against the number that should have passed. | Any observed false pass holds enforcement pending a fix and replay. Investigate unnecessary blocks before widening use. Report an untested class when its denominator is zero. |
+| Reviewer time | Time from opening the report to recording the three answers. Track transcript opens and report median time alongside accuracy. | Use speed as a benefit only if answers remain accurate. Treat a small pilot as directional evidence. |
+| Recorder coverage and health | Count eligible ordinary launches independently, then reconcile imports, interrupted sessions, recoveries and hook errors. Keep prompted trials separate. | Apply the existing T1.9 criteria, including a week of enrolled use, recovery and selective removal, and installed-hook p95 against 50 ms in both checkout types. Missing ordinary-launch counts leave coverage unresolved. [Recorder acceptance criteria](https://github.com/DevenDucommun/agentops-workbench/blob/v3.4.7/docs/specs/forensic-recorder/tasks.md) |
+
+## Release decisions
+
+1. **Publish reporting improvements** once their fixtures pass from the packaged CLI through the generated PR Markdown and Action output. Keep older captures readable and check default and strict repository policies.
+2. **Offer advisory use** of scoped claims and revision status once the positive, negative, stale, and unknown cases pass. Recheck the known focused-test and PR handoff cases from the pilot. [Pilot evidence](https://github.com/DevenDucommun/agentops-workbench/issues/157)
+3. **Decide recorder graduation and required-check rollout separately.** The maintainer records a decision for each. A clean small trial can justify a limited, opt-in rollout in one repository. Keep the Action advisory where evidence is insufficient. If enforcement disrupts handoffs, return the check to advisory while preserving the reports for diagnosis.
+
+The first shippable increment is the revised opening for the four-command report and the honestly reported failure. Both can be tested against v3.4.7 before changing evidence collection or gate semantics.

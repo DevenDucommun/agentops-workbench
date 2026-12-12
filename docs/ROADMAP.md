@@ -74,6 +74,8 @@ text is kept for scope reference.
 
 ### PR handoff trial
 
+The [delivery milestones](pilots/handoff-delivery.md) cover the reporting, scoped-claim and revision changes. The [pilot procedure](pilots/pr-handoff.md) includes the paired review, scorecard and recorder reconciliation.
+
 Give an independent reviewer the generated Markdown for one real PR. The
 report should distinguish what a passing command established from what the
 repository still requires before merge. For example, a passing single-file
