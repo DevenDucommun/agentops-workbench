@@ -1,3 +1,4 @@
+import { reviewTarget } from "./revision";
 import { verificationHandoff, type Handoff } from "./handoff";
 import { claimsFinalSuccess, evaluateEvidenceClaims, gateHighRiskCount, finalClaimTexts, generalSuccessVerification } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
@@ -311,7 +312,7 @@ function readDashboardSession(store: Store, sessionId: string, config: AgentOpsC
   const policyChecks = evaluateSessionChecks(store, session, evidence, config);
   const decision = buildDashboardDecision(events, commands, risks, verification, ledger, config, policyChecks, session.source_adapter);
   return {
-    handoff: verificationHandoff(store, session, { commands, files, gitChanges: [] }, config, policyChecks),
+    handoff: verificationHandoff(store, session, { commands, files, gitChanges: [] }, config, policyChecks, reviewTarget()),
     session: toDashboardSessionRecord(session),
     evidenceQuality: buildEvidenceQuality(session.source_adapter, commands, files, risks),
     usage: getUsageSummary(store, sessionId),

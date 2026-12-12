@@ -1,3 +1,4 @@
+import type { ReviewTarget } from "./revision";
 import { codeSpan, gitPathSpan, formatHandoff } from "./handoff";
 import type { AgentOpsConfig } from "./config";
 import { defaultConfig } from "./config";
@@ -165,9 +166,9 @@ export function generateGithubRepoComment(
   store: Store,
   sessionId: string,
   gitChanges: GitChange[],
-  config: AgentOpsConfig = defaultConfig
+  config: AgentOpsConfig = defaultConfig, target?: ReviewTarget
 ): string {
-  return store.db.transaction(() => renderGithubRepoComment(store, sessionId, gitChanges, config))();
+  return store.db.transaction(() => renderGithubRepoComment(store, sessionId, gitChanges, config, target))();
 }
 
 function prCommandLine(run: CommandRecord): string {
@@ -180,10 +181,10 @@ function gitPathList(changes: GitChange[]): string {
   return changes.map(({ path }) => `- ${gitPathSpan(path)}`).join("\n");
 }
 
-function renderGithubRepoComment(store: Store, sessionId: string, gitChanges: GitChange[], config: AgentOpsConfig): string {
+function renderGithubRepoComment(store: Store, sessionId: string, gitChanges: GitChange[], config: AgentOpsConfig, target?: ReviewTarget): string {
   const data = buildRepoReportData(store, sessionId, gitChanges, config);
   const ledger = getClaimsLedger(store, sessionId, config);
-  const gate = evaluateQualityGate(store, sessionId, config, { gitChanges });
+  const gate = evaluateQualityGate(store, sessionId, config, { gitChanges, target });
   const status = data.risks.some((risk) => risk.severity === "high")
     ? "High-risk findings present"
     : data.risks.length > 0

@@ -1,3 +1,4 @@
+import { revisionStatus, type ReviewTarget, type RevisionSnapshot } from "./revision";
 import { isVerificationCommand, sessionVerification } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
 import type { GateCheck } from "./gate";
@@ -6,7 +7,7 @@ import { commandOutcome, getCommandContext, getRunStartRows } from "./ledger";
 import { getUnconfirmedFileEvents, type getSession, type Store } from "./store";
 import type { CommandRecord, FileChangeRecord } from "./types";
 
-export type Handoff = { label: string; passed: string[]; additional: string[]; policyCount: number; next: string };
+export type Handoff = { label: string; passed: string[]; additional: string[]; policyCount: number; next: string; revision: { target: string | null; runs: { command: string; status: string }[] } };
 
 export function gitPathSpan(path: string): string {
   // Quote literal quotation marks too, so they cannot mimic a quoted name.
@@ -27,7 +28,7 @@ export function codeSpan(text: string): string {
 /** Compare the latest observed outcome of each check with the last recorded edit. */
 export function verificationHandoff(store: Store, session: NonNullable<ReturnType<typeof getSession>>, data: {
   commands: CommandRecord[]; files: FileChangeRecord[]; gitChanges: GitChange[]
-}, config: AgentOpsConfig, checks: GateCheck[]): Handoff {
+}, config: AgentOpsConfig, checks: GateCheck[], target?: ReviewTarget): Handoff {
   const sessionId = session.id;
   const context = getCommandContext(store, sessionId);
   const starts = getRunStartRows(context, session.source_adapter, data.commands);
@@ -64,12 +65,25 @@ export function verificationHandoff(store: Store, session: NonNullable<ReturnTyp
       latest.set(run.command, { run, end });
     }
   }
+  const snapshots = new Map<number, RevisionSnapshot>();
+  const columns = store.db.query("PRAGMA table_info(events)").all() as { name: string }[];
+  if (columns.some(column => column.name === "git_clean")) {
+    const rows = store.db.query("SELECT id, git_head AS head, git_clean AS clean FROM events WHERE session_id = CAST(? AS TEXT) AND git_clean IS NOT NULL").all(Buffer.from(sessionId)) as { id: number; head: string; clean: number }[];
+    for (const row of rows) snapshots.set(row.id, { gitHead: row.head, gitClean: row.clean === 1 });
+  }
+  const revision: Handoff["revision"] = { target: target?.head ?? null, runs: [] };
   const passed: string[] = [];
   const additional: string[] = [];
   const actions: string[] = [];
   for (const { run } of latest.values()) {
     const name = codeSpan(run.command);
     const start = run.eventId === null ? null : starts.get(run.eventId) ?? run.eventId;
+    const pre = run.eventId === null ? undefined : context.hookStartRows.get(run.eventId);
+    const status = revisionStatus(pre === undefined ? undefined : snapshots.get(pre), run.eventId === null ? undefined : snapshots.get(run.eventId), target);
+    revision.runs.push({ command: run.command, status });
+    if (target && commandOutcome(run) === "passed" && status !== "matches reviewed revision") {
+      actions.push(`Confirm or rerun ${name} on the reviewed tree (${status}).`);
+    }
     if (commandOutcome(run) === "failed") actions.push(`Investigate the failed check ${name}.`);
     else if (missingOrder || start === null) actions.push(`Confirm when ${name} passed relative to the edits.`);
     else if (lastEdit && start <= lastEdit) actions.push(`Rerun ${name} after the recorded edit to ${gitPathSpan(lastPath)}.`);
@@ -86,10 +100,15 @@ export function verificationHandoff(store: Store, session: NonNullable<ReturnTyp
   if (unmatched.length) actions.push(`Confirm verification for ${unmatched.map(change => gitPathSpan(change.path)).join(", ")}. The capture has no confirmed edit for these paths.`);
   const label = lastEdit ? "Passed after the last recorded edit" : "Recorded passes";
   const next = actions.length ? actions.join(" ") : passed.length ? "No rerun indicated by the recorded checks and edits." : "Obtain a recorded verification result.";
-  return { label, passed, additional, next, policyCount: runs.filter(run => isVerificationCommand(run, config)).length };
+  return { label, passed, additional, next, revision, policyCount: runs.filter(run => isVerificationCommand(run, config)).length };
+}
+
+export function revisionSummary(handoff: Handoff): string {
+  const runs = handoff.revision.runs.map(run => codeSpan(run.command) + " — " + run.status);
+  return (handoff.revision.target ?? "Unknown target") + ". " + (runs.join("; ") || "No recorded verification.");
 }
 
 export function formatHandoff(handoff: Handoff): string {
   const additional = handoff.additional.length ? " Additional passing commands outside that count: " + handoff.additional.join(", ") + "." : "";
-  return `**${handoff.label}:** ${handoff.passed.join(", ") || "None established."}\n\n**Repository verification:** ${handoff.policyCount} recorded run(s) counted by policy.${additional}\n\n**Next:** ${handoff.next}`;
+  return `**${handoff.label}:** ${handoff.passed.join(", ") || "None established."}\n\n**Repository verification:** ${handoff.policyCount} recorded run(s) counted by policy.${additional}\n\n**Reviewed revision:** ${revisionSummary(handoff)}\n\n**Next:** ${handoff.next}`;
 }

@@ -145,6 +145,8 @@ function normalize(r: Spooled, parentByAgent: Map<string, string>): RawEvent {
     prevHash: r.prevHash,
     hash: r.hash,
     cwd: r.cwd,
+    gitHead: r.gitHead,
+    gitClean: r.gitClean,
     toolUseId: r.toolUseId,
     agentId: r.agentId,
     parentToolUseId: typeof r.agentId === "string" ? parentByAgent.get(r.agentId) : undefined,

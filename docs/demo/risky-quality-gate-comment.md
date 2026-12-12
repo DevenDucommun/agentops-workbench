@@ -8,6 +8,8 @@ Session: `risky-session`
 
 **Repository verification:** 0 recorded run(s) counted by policy.
 
+**Reviewed revision:** Unknown target. No recorded verification.
+
 **Next:** High-severity risks: 2 observed; maximum allowed is 0. Verification evidence: No observed verification command recorded. Unsupported or inferred final claims: 1 observed; maximum allowed is 0.
 
 | Status | Check | Detail |

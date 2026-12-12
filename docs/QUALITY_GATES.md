@@ -441,3 +441,20 @@ jobs:
 
 Use ignored local paths such as `.agentops/captures/` for raw captures. Upload
 sanitized gate/report outputs only when needed.
+
+### Reviewed revision
+
+The PR report, CLI gate and dashboard show the revision against which recorded
+runs are being reviewed. The Action uses the PR head even when its checkout
+contains a synthetic merge. Locally, set `AGENTOPS_REVIEW_HEAD` to an exact
+commit SHA to compare with a specific commit. Otherwise the reviewer sees the
+current checkout, including whether it has uncommitted changes.
+
+For supported literal Bash invocations the Claude recorder samples Git status
+before and after execution. A pair of clean observations at the same reviewed
+commit supports a revision match. A dirty observation, moved head, missing
+tool boundary or legacy capture calls for confirmation or a rerun. Status
+uses Git-visible changes, including untracked files. Ignored files, external
+dependencies and transient changes between observations remain outside this
+comparison. Revision information is advisory and preserves the historical
+command outcome and existing policy exit code.

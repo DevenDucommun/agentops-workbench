@@ -1,3 +1,4 @@
+import { revisionSnapshot } from "../revision";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { defaultStateDir, enrolledRoots } from "./enrollment";
@@ -35,10 +36,15 @@ export function handleHook(eventArg: string | undefined, stdinText: string, opti
 
   const repository = roots.main;
   if (typeof payload.hook_event_name !== "string" && eventArg) payload.hook_event_name = eventArg;
+  const command = (payload.tool_input as { command?: unknown } | undefined)?.command;
+  const captureRevision = payload.tool_name === "Bash" && typeof command === "string" &&
+    /^(?:bun|npm|pnpm|yarn|pytest|cargo|go|make|gmake|tsc|eslint)(?: [A-Za-z0-9_./=-]+)*$/.test(command) &&
+    ["PreToolUse", "PostToolUse", "PostToolUseFailure"].includes(String(payload.hook_event_name));
   const result = appendHookPayload(join(stateDir, "spool"), payload, {
     deliveryTicket: options.deliveryTicket,
     storeRawPayload: storeRawPayload(repository, roots.checkout),
     repoRoots: repositoryRoots(roots.checkout, cwd),
+    revision: captureRevision ? revisionSnapshot(cwd) : undefined,
     gitCommit: observedPush(payload, cwd)
   });
   if (result.ok) {
