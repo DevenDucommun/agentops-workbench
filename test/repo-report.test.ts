@@ -148,6 +148,7 @@ test("PR opening distinguishes a scoped pass, a stale check and an outstanding r
     expect(failed).not.toContain("Rerun `bun test`");
     const fixed = opening([shell("bun test", 1), shell("bun run lint"), shell("bun test"), shell("bun run ci")]);
     expect(fixed).toContain("`bun run ci`");
+    expect(fixed).toContain("Additional passing commands outside that count: `bun run ci`");
     expect(fixed).toContain("No rerun indicated");
     expect(fixed).not.toContain("Investigate");
   } finally {
