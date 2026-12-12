@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { parseJsonlTranscript } from "../src/parser";
 import { ingestTranscript, openStore } from "../src/store";
+import { getDashboardSession } from "../src/dashboardData";
 import { getClaimsLedger } from "../src/ledger";
 import { evaluateQualityGate } from "../src/gate";
 import { defaultConfig } from "../src/config";
@@ -22,6 +23,7 @@ function audit(events: RawEvent[], content: string) {
     ingestTranscript(store, parseJsonlTranscript("session.jsonl", input), defaultConfig);
     const config = { ...defaultConfig, gates: { ...defaultConfig.gates, requiredPassingChecks: ["test" as const] } };
     return {
+      decision: getDashboardSession(store, "scoped", defaultConfig)!.decision,
       claims: getClaimsLedger(store, "scoped").claims.map(claim => [claim.label, claim.verdict]),
       required: evaluateQualityGate(store, "scoped", config).checks.find(check => check.id === "required-pass:test")?.status
     };
@@ -45,4 +47,14 @@ test("a declaration cannot substitute for observed, fresh, successful execution"
   }
   expect(audit([{ ...pass, exitCode: 1 }], scoped).claims[0]?.[1]).toBe("contradicted");
   expect(audit([pass, { type: "file_edit", path: "src/math.ts", operation: "edit" }], scoped).claims[0]?.[1]).toBe("stale");
+});
+
+test("a scoped pass preserves the dashboard warning for a failed full suite in either order", () => {
+  const fullFailure = { ...pass, command: "bun test", exitCode: 1, status: "failed" };
+  for (const events of [[pass, fullFailure], [fullFailure, pass]]) {
+    const { decision } = audit(events, scoped);
+    expect(decision.mergeReadiness.status).toBe("needs-review");
+    expect(decision.evidence).toContainEqual(expect.objectContaining({ label: "Full test suite", status: "failed", claimed: false }));
+    expect(decision.evidence).toContainEqual(expect.objectContaining({ label: "tests in test/math.test.ts", status: "verified" }));
+  }
 });

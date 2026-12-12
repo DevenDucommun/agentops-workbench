@@ -442,6 +442,17 @@ function scopedTestClaims(responses: string[]): { commands: Set<string>; prose: 
   return { commands, prose };
 }
 
+export function recordedSupportCommand(command: string, sourceAdapter?: string | null): string {
+    if (sourceAdapter === "claude-code-stream-json") {
+      // Bash's trailing stderr-to-stdout duplication preserves the command's exit status.
+      // The remaining text must still match a configured support command in full.
+      return command.replace(/ 2>&1 *$/, "");
+    }
+    if (sourceAdapter !== "codex-exec-jsonl") return command;
+    const literal = /^\/bin\/(?:bash|zsh|sh) -lc '([A-Za-z0-9_./= -]+)'$/.exec(command);
+    return literal && literal[0] === command ? literal[1] : command;
+  }
+
 /** Pure ledger construction over already-loaded session data. */
 export function buildClaimsLedger(input: LedgerInput): ClaimsLedger {
   const { finalEvent } = input;
@@ -520,16 +531,7 @@ export function buildClaimsLedger(input: LedgerInput): ClaimsLedger {
   // Claims are read from the full final response and the summary together.
   const { commands: scopedCommands, prose: text } = scopedTestClaims([...new Set([finalEvent.text, finalEvent.summary ?? ""])]);
   // Compare the underlying command while preserving its recorded spelling in citations.
-  const supportText = (command: string) => {
-    if (input.sourceAdapter === "claude-code-stream-json") {
-      // Bash's trailing stderr-to-stdout duplication preserves the command's exit status.
-      // The remaining text must still match a configured support command in full.
-      return command.replace(/ 2>&1 *$/, "");
-    }
-    if (input.sourceAdapter !== "codex-exec-jsonl") return command;
-    const literal = /^\/bin\/(?:bash|zsh|sh) -lc '([A-Za-z0-9_./= -]+)'$/.exec(command);
-    return literal && literal[0] === command ? literal[1] : command;
-  };
+  const supportText = (command: string) => recordedSupportCommand(command, input.sourceAdapter);
   for (const rule of evidenceClaimRules) {
     const claimed = claimsRule(rule, text);
     const required = input.config?.gates.requiredPassingChecks?.includes(rule.id);
