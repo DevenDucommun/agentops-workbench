@@ -2,7 +2,7 @@ import { verificationHandoff, type Handoff } from "./handoff";
 import { claimsFinalSuccess, evaluateEvidenceClaims, gateHighRiskCount, finalClaimTexts, generalSuccessVerification } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
 import { evaluateSessionChecks, readGateEvidence, type GateCheck } from "./gate";
-import { type ClaimsLedger, commandOutcome, hasRecordedOutcome, evidenceClaimRules, type LedgerClaim } from "./ledger";
+import { type ClaimsLedger, mentionsKind, isSupportCommand, recordedSupportCommand, commandOutcome, hasRecordedOutcome, evidenceClaimRules, type LedgerClaim } from "./ledger";
 import {
   getEvents,
   getSession,
@@ -309,7 +309,7 @@ function readDashboardSession(store: Store, sessionId: string, config: AgentOpsC
   const { commands, risks, files, verification, ledger } = evidence;
   const events = getEvents(store, sessionId);
   const policyChecks = evaluateSessionChecks(store, session, evidence, config);
-  const decision = buildDashboardDecision(events, commands, risks, verification, ledger, config, policyChecks);
+  const decision = buildDashboardDecision(events, commands, risks, verification, ledger, config, policyChecks, session.source_adapter);
   return {
     handoff: verificationHandoff(store, session, { commands, files, gitChanges: [] }, config, policyChecks),
     session: toDashboardSessionRecord(session),
@@ -459,11 +459,11 @@ function buildDashboardDecision(
   verification: CommandRecord[],
   ledger: ClaimsLedger,
   config: AgentOpsConfig,
-  policyChecks: GateCheck[]
+  policyChecks: GateCheck[], sourceAdapter: string | null
 ): DashboardDecision {
   const finalEvent = [...events].reverse().find((event) => event.type === "final_response");
   const finalTexts = finalEvent ? finalClaimTexts(finalEvent) : [];
-  const evidence = buildEvidenceRows(finalTexts, commands.filter(dashboardEvidenceCandidate), risks, verification, ledger, events, config);
+  const evidence = buildEvidenceRows(finalTexts, commands.filter(dashboardEvidenceCandidate), risks, verification, ledger, events, config, sourceAdapter);
   // The same counts the quality gate uses, so the dashboard and `agentops check` agree.
   const highRiskCount = gateHighRiskCount(commands, risks, config);
   const mediumRiskCount = risks.filter((risk) => risk.severity === "medium").length;
@@ -554,7 +554,7 @@ function buildEvidenceRows(
   verification: CommandRecord[],
   ledger: ClaimsLedger,
   events: StoredEvent[],
-  config: AgentOpsConfig
+  config: AgentOpsConfig, sourceAdapter: string | null
 ): DashboardEvidenceRow[] {
   const newestFirst = [...commands].reverse();
   const commandStrings = newestFirst.map((command) => command.command);
@@ -564,7 +564,7 @@ function buildEvidenceRows(
     // the report: a run after the final response does not back it. The one
     // exception is inferred (forensic) evidence, which the ledger does not count:
     // an unsupported claim with an inferred matching command keeps that row.
-    const entry = ledger.claims.find((item) => item.id === claim.id);
+    const entry = ledger.claims.find((item) => item.id === claim.id && item.label === item.id);
     if (entry) {
       const pattern = evidenceClaimRules.find((rule) => rule.id === claim.id)?.commandPattern;
       const inferred = entry.verdict === "unsupported" && pattern ? (commands.find((command) => command.status === "inferred" && command.eventId !== null && ledger.finalEventRowId !== null && command.eventId < ledger.finalEventRowId && pattern.test(command.command)) ?? null) : null;
@@ -582,6 +582,10 @@ function buildEvidenceRows(
         risk: risks.find((item) => item.category === claim.category) ?? null
       });
     }
+    if (claim.id === "test" && ledger.claims.some(item => item.id === "test" && item.label !== "test")) {
+      const suite = [...verification].reverse().find(run => isSupportCommand({ id: "test" }, recordedSupportCommand(run.command, sourceAdapter), config));
+      return toEvidenceRow({ id: claim.id, label: "Full test suite", claimed: false, evidenceFound: !!suite, command: suite ?? null, risk: null });
+    }
     const risk = risks.find((item) => item.category === claim.category) ?? null;
     return toEvidenceRow({
       id: claim.id,
@@ -592,13 +596,33 @@ function buildEvidenceRows(
       risk
     });
   });
+  for (const claim of ledger.claims.filter(entry => entry.label !== entry.id)) {
+    const row = ledgerRow(claim, claim.label, risks);
+    row.eventStep = events.find(event => event.id === claim.cited?.eventRowId)?.idx ?? null;
+    rows.push(row);
+  }
+  // Keep the latest outcome of every other test invocation visible. A narrow
+  // claim can add evidence for its file without erasing an unrelated failure.
+  if (ledger.claims.some(entry => entry.id === "test" && entry.label !== "test")) {
+    const testRule = evidenceClaimRules.find(rule => rule.id === "test")!;
+    const seen = new Set<string>();
+    for (const run of newestFirst) {
+      const command = recordedSupportCommand(run.command, sourceAdapter);
+      if (seen.has(command) || !mentionsKind(testRule, command, config)) continue;
+      seen.add(command);
+      if (commandOutcome(run) !== "failed" || rows.some(row => row.command === run.command && row.commandStatus === run.status && row.commandExitCode === run.exitCode)) continue;
+      const row = toEvidenceRow({ id: "test", label: "Other recorded test", claimed: false, evidenceFound: true, command: run, risk: null });
+      row.eventStep = events.find(event => event.id === run.eventId)?.idx ?? null;
+      rows.push(row);
+    }
+  }
   const successRisk = risks.find((risk) => risk.category === "unsupported-success-claim") ?? null;
   const finalSuccessClaimed = ledger.claims.length > 0 || claimsFinalSuccess(finalTexts) || successRisk !== null;
   // A final success claim cannot present stronger evidence than one of its
   // specific ledger claims. Keep the same outcome and citation on both rows.
   if (finalSuccessClaimed && ledger.claims.length) {
-    const claimed = rows.filter(row => ledger.claims.some(claim => claim.id === row.id));
-    for (const status of ["contradicted", "stale", "missing-evidence", "inferred-evidence", "verified"]) {
+    const claimed = rows.filter(row => row.status === "failed" || (row.claimed && ledger.claims.some(claim => claim.id === row.id)));
+    for (const status of ["contradicted", "failed", "stale", "missing-evidence", "inferred-evidence", "verified"]) {
       const source = claimed.find(row => row.status === status);
       if (source) return [...rows, { ...source, id: "final-success", label: "Final success" }];
     }

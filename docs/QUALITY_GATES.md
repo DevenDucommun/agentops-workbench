@@ -81,6 +81,23 @@ from the runs recorded before it:
 | `unverified` | Only inferred evidence matches the claim (see [Evidence tiers](#evidence-tiers)) | `unverified-claim` |
 | `unsupported` | No relevant run of any tier was recorded | `missing-<kind>-evidence` |
 
+### Single-file test claims
+
+A final response can state a narrow claim on its own line, for example
+``Tests in `test/math.test.ts` passed.`` The ledger checks the exact
+`bun test test/math.test.ts` invocation and its recorded outcome. It also
+accepts an explicit declaration in this format:
+
+````text
+```agentops-claims
+[{"kind":"test","command":"bun test test/math.test.ts"}]
+```
+````
+
+Use a repository-relative test filename. The scoped result applies only to
+that invocation. Other prose claims and required passing checks are evaluated
+independently. Unknown scope continues through the ordinary claim rules.
+
 ### Evidence tiers
 
 Every command and tool call is stored with an evidence tier, decided at

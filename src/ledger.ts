@@ -417,6 +417,42 @@ export type LedgerInput = {
   config?: AgentOpsConfig;
 };
 
+/** Only a literal repository-relative Bun test file can declare this narrow scope. */
+const TEST_FILE = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:test|spec)\.[cm]?[jt]sx?$/;
+
+function scopedTestClaims(responses: string[]): { commands: Set<string>; prose: string } {
+  const commands = new Set<string>();
+  const prose = responses.map(response => {
+    const lines = response.replace(/^```agentops-claims\r?\n([^\n]+)\r?\n```[ \t]*$/gm, (block, json: string) => {
+      let entries: unknown;
+      try { entries = JSON.parse(json); } catch { return block; }
+      if (!Array.isArray(entries) || !entries.length || !entries.every(entry => entry &&
+        Object.keys(entry).length === 2 && entry.kind === "test" && typeof entry.command === "string" &&
+        entry.command.startsWith("bun test ") && TEST_FILE.test(entry.command.slice(9)))) return block;
+      for (const entry of entries) commands.add(entry.command);
+      return "";
+    }).split(/\r?\n/);
+    return lines.map(line => {
+      const scoped = /^Tests in `([^`]+)` passed\.$/.exec(line.trim());
+      if (!scoped || !TEST_FILE.test(scoped[1])) return line;
+      commands.add("bun test " + scoped[1]);
+      return "";
+    }).join("\n");
+  }).join(" ");
+  return { commands, prose };
+}
+
+export function recordedSupportCommand(command: string, sourceAdapter?: string | null): string {
+    if (sourceAdapter === "claude-code-stream-json") {
+      // Bash's trailing stderr-to-stdout duplication preserves the command's exit status.
+      // The remaining text must still match a configured support command in full.
+      return command.replace(/ 2>&1 *$/, "");
+    }
+    if (sourceAdapter !== "codex-exec-jsonl") return command;
+    const literal = /^\/bin\/(?:bash|zsh|sh) -lc '([A-Za-z0-9_./= -]+)'$/.exec(command);
+    return literal && literal[0] === command ? literal[1] : command;
+  }
+
 /** Pure ledger construction over already-loaded session data. */
 export function buildClaimsLedger(input: LedgerInput): ClaimsLedger {
   const { finalEvent } = input;
@@ -493,18 +529,9 @@ export function buildClaimsLedger(input: LedgerInput): ClaimsLedger {
   ledger.eligibleRuns = ordered.filter((command) => isObserved(command) && fromShell(command));
 
   // Claims are read from the full final response and the summary together.
-  const text = [...new Set([finalEvent.text, finalEvent.summary ?? ""])].join(" ");
+  const { commands: scopedCommands, prose: text } = scopedTestClaims([...new Set([finalEvent.text, finalEvent.summary ?? ""])]);
   // Compare the underlying command while preserving its recorded spelling in citations.
-  const supportText = (command: string) => {
-    if (input.sourceAdapter === "claude-code-stream-json") {
-      // Bash's trailing stderr-to-stdout duplication preserves the command's exit status.
-      // The remaining text must still match a configured support command in full.
-      return command.replace(/ 2>&1 *$/, "");
-    }
-    if (input.sourceAdapter !== "codex-exec-jsonl") return command;
-    const literal = /^\/bin\/(?:bash|zsh|sh) -lc '([A-Za-z0-9_./= -]+)'$/.exec(command);
-    return literal && literal[0] === command ? literal[1] : command;
-  };
+  const supportText = (command: string) => recordedSupportCommand(command, input.sourceAdapter);
   for (const rule of evidenceClaimRules) {
     const claimed = claimsRule(rule, text);
     const required = input.config?.gates.requiredPassingChecks?.includes(rule.id);
@@ -559,6 +586,19 @@ export function buildClaimsLedger(input: LedgerInput): ClaimsLedger {
       ? `Rerun ${cited.command}: ${change.path} changed at step ${change.step} without a subsequent passing run.`
       : reasonFor(rule.label, cited, evidence.length);
     recordVerdict({ id: rule.id, label: rule.label, category: rule.category, verdict, reason, evidence, cited });
+  }
+  for (const command of scopedCommands) {
+    const label = "tests in " + command.slice(9);
+    const matching = ordered.filter(run => supportText(run.command) === command &&
+      (commandOutcome(run) === "failed" || (isObserved(run) && fromShell(run))));
+    const evidence = matching.map(run => toEvidence(run, commandOutcome(run)));
+    const cited = evidence.at(-1) ?? null;
+    const start = cited?.eventRowId == null ? null : input.runStarts?.get(cited.eventRowId) ?? cited.eventRowId;
+    const change = input.latestChange;
+    const stale = cited?.outcome === "passed" && change && (start === null || change.rowId > start);
+    const verdict = stale ? "stale" : verdictFor(cited);
+    const reason = stale ? `Rerun ${command}: ${change.path} changed at step ${change.step}.` : reasonFor(label, cited, evidence.length);
+    ledger.claims.push({ id: "test", category: "missing-test-evidence", label, verdict, reason, evidence, cited });
   }
   return ledger;
 }
@@ -736,7 +776,7 @@ function isObserved(command: CommandRecord): boolean {
 }
 
 /** Whether a run is about this kind at all: the counting rule for failures. */
-function mentionsKind(rule: EvidenceClaimRule, command: string, config: AgentOpsConfig | undefined): boolean {
+export function mentionsKind(rule: EvidenceClaimRule, command: string, config: AgentOpsConfig | undefined): boolean {
   return mentionsRuleCommand(rule, command) || looselyMentionsKind(rule, command) || extendsSupportCommand(rule, command, config);
 }
 
