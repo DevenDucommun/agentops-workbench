@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, statSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 type Verdict = "pass" | "block";
@@ -26,7 +26,7 @@ function prepare(manifest: string, dir: string) {
   insist(Array.isArray(cases) && cases.length > 0, "At least one case is required.");
   for (const c of cases) {
     insist(["real", "fixture"].includes(c.source) && valid(c.truth) && gate(c.expectedGate), "Invalid case, truth or policy expectation.");
-    for (const arm of arms) insist(gate(c[arm]?.gate) && typeof c[arm]?.report === "string" && existsSync(resolve(dirname(manifest), c[arm].report)), "Each version needs a report and gate outcome.");
+    for (const arm of arms) insist(gate(c[arm]?.gate) && typeof c[arm]?.report === "string" && statSync(resolve(dirname(manifest), c[arm].report), { throwIfNoEntry: false })?.isFile(), "Each version needs a report and gate outcome.");
   }
   mkdirSync(dir, { mode: 0o700 }); // An existing trial is never overwritten.
   save(join(dir, "key.json"), cases.map(({ truth, source, expectedGate, baseline, candidate }) =>

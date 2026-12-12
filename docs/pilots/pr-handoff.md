@@ -38,3 +38,18 @@ Run `bun scripts/handoff-trial.ts coverage REGISTER OBSERVATIONS`. Report missin
 ## Synthetic rehearsal
 
 From the source checkout run `bun scripts/rehearse-handoff-trial.ts BASELINE_BINARY CANDIDATE_BINARY NEW_DIRECTORY`. Use absolute executable paths. The rehearsal uses six synthetic sessions in isolated stores. Pass its generated manifest through prepare and score to exercise both reader packets. The fixture target is deliberately unknown to all captures. Rehearsal numbers are excluded from the human trial.
+
+## Rehearsal observations
+
+On the six synthetic cases, v3.4.7 blocked one of the four sessions expected
+to pass, the single-file claim. The candidate at `55dc1eda` passed all four.
+Both versions blocked both sessions expected to fail. These are gate outcomes.
+There were zero human responses, so reviewer accuracy and elapsed time are
+unmeasured.
+
+A separate local run of the compiled recorder at `c3da32a5` used 10 warmups
+and 200 timed hook invocations per checkout. The regular checkout measured
+33.2 ms p95 and the linked worktree measured 32.9 ms p95. Both imported the
+finished session, recovered an interrupted spool, and retained the finished
+session after selective removal. These controlled launches do not enter the
+ordinary-launch denominator.
