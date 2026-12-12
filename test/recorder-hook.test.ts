@@ -191,3 +191,41 @@ test("unknown top-level hook fields stay in the spool and stored commit metadata
   expect(row.raw_json).not.toContain("only-in-spool");
   store.db.close();
 });
+
+test("review links a recorded check to the clean tree at both tool boundaries", async () => {
+  const { repo, root, stateDir } = setup();
+  git(repo, "commit", "--allow-empty", "-qm", "baseline");
+  enrollRepository(repo, stateDir);
+  const { reviewTarget } = await import("../src/revision");
+  const { parseClaudeHooksJsonl } = await import("../src/claudeHooks");
+  const { defaultConfig } = await import("../src/config");
+  const { openStore, ingestTranscript } = await import("../src/store");
+  const { evaluateQualityGate } = await import("../src/gate");
+  const original = reviewTarget(repo, "");
+  expect(original.head).toMatch(/^[a-f0-9]{40,64}$/);
+  const capture = (session_id: string, dirty = false, paired = true) => {
+    if (paired) handleHook("PreToolUse", payload(repo, { session_id, hook_event_name: "PreToolUse" }), { stateDir });
+    if (dirty) writeFileSync(join(repo, "changed.txt"), "untracked change");
+    const outcome = handleHook("PostToolUse", payload(repo, { session_id }), { stateDir });
+    if (!outcome.recorded) throw new Error("missing fixture spool");
+    return parseClaudeHooksJsonl("fixture.jsonl", readFileSync(outcome.spoolFile, "utf8"), defaultConfig);
+  };
+  const store = openStore(join(root, "session.db"));
+  try {
+    const clean = ingestTranscript(store, capture("clean")).sessionId;
+    const status = (id: string, target = original) => evaluateQualityGate(store, id, defaultConfig, { target }).handoff.revision.runs[0]?.status;
+    expect(status(clean)).toBe("matches reviewed revision");
+    const unpaired = ingestTranscript(store, capture("unpaired", false, false)).sessionId;
+    expect(status(unpaired)).toBe("capture revision unknown");
+    const dirty = ingestTranscript(store, capture("dirty", true)).sessionId;
+    expect(status(dirty)).toBe("captured working tree had changes");
+    expect(status(clean, reviewTarget(repo, ""))).toBe("review checkout has uncommitted changes");
+    git(repo, "add", "changed.txt");
+    git(repo, "commit", "-qm", "later");
+    expect(status(clean, reviewTarget(repo, ""))).toContain("different revision");
+    // A CI checkout can point at a synthetic merge commit while the input selects the PR head.
+    expect(status(clean, reviewTarget(repo, original.head!))).toBe("matches reviewed revision");
+  } finally {
+    store.db.close();
+  }
+});

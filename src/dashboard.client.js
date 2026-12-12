@@ -246,6 +246,8 @@
           '<p><strong>' + escapeHtml(handoff.label) + '</strong> ' + escapeHtml(handoff.passed.join(", ") || "None established.") + '</p>' +
           '<p>Repository verification: ' + escapeHtml(String(handoff.policyCount)) + ' recorded runs.' +
             (handoff.additional.length ? ' Outside that count: ' + escapeHtml(handoff.additional.join(", ")) : '') + '</p>' +
+          '<p><strong>Reviewed revision</strong> ' + escapeHtml(handoff.revision.target || "Unknown target") + '</p>' +
+          '<ul>' + handoff.revision.runs.map(run => '<li>' + escapeHtml(run.command + " — " + run.status) + '</li>').join("") + '</ul>' +
           '<p><strong>Next</strong> ' + escapeHtml(handoff.next) + '</p>' +
           '<ul class="reason-list">' + readiness.reasons.map((reason) => '<li>' + escapeHtml(reason) + '</li>').join("") + '</ul>' +
         '</div>' +

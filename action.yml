@@ -81,6 +81,7 @@ runs:
       shell: bash
       env:
         AGENTOPS_BIN: ${{ steps.install.outputs.bin }}
+        AGENTOPS_REVIEW_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         AGENTOPS_ARTIFACTS: ${{ inputs.artifact }}
         AGENTOPS_CONFIG: ${{ inputs.config }}
         AGENTOPS_COMMENT_KEY: ${{ inputs.comment-key }}

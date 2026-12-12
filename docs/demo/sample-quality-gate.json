@@ -60,6 +60,15 @@
     ],
     "additional": [],
     "next": "No rerun indicated by the recorded checks and edits.",
+    "revision": {
+      "target": null,
+      "runs": [
+        {
+          "command": "bun test",
+          "status": "capture revision unknown"
+        }
+      ]
+    },
     "policyCount": 1
   },
   "repo": {

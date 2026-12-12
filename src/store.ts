@@ -171,6 +171,7 @@ export function ingestTranscript(
   const { db } = store;
   // events.text is added when a store is first written, never when it is opened, so a
   // read of a store from an earlier version never writes (read-only or locked stores).
+  addColumnIfMissing(db, "events", "git_clean", "INTEGER");
   addColumnIfMissing(db, "events", "text", "TEXT");
   addColumnIfMissing(db, "file_changes", "status", "TEXT");
   addColumnIfMissing(db, "commands", "evidence_tier", "TEXT");
@@ -196,11 +197,11 @@ export function ingestTranscript(
   const insertEvent = db.query(`
     INSERT INTO events (
       session_id, idx, type, role, summary, text, raw_payload_hash, raw_json,
-      event_uid, seq, prev_hash, event_hash, cwd, git_head, tool_use_id, parent_tool_use_id, agent_id, content_hash
+      event_uid, seq, prev_hash, event_hash, cwd, git_head, git_clean, tool_use_id, parent_tool_use_id, agent_id, content_hash
     )
     VALUES (
       CAST($sessionId AS TEXT), $idx, $type, $role, $summary, $text, $rawPayloadHash, $rawJson,
-      $eventUid, $seq, $prevHash, $eventHash, $cwd, $gitHead, $toolUseId, $parentToolUseId, $agentId, $contentHash
+      $eventUid, $seq, $prevHash, $eventHash, $cwd, $gitHead, $gitClean, $toolUseId, $parentToolUseId, $agentId, $contentHash
     )
     RETURNING id
   `);
@@ -598,6 +599,7 @@ function eventChainParams(event: RawEvent) {
     $eventHash: text(event.hash),
     $cwd: text(event.cwd),
     $gitHead: text(event.gitHead),
+    $gitClean: typeof event.gitClean === "boolean" ? Number(event.gitClean) : null,
     $toolUseId: text(event.toolUseId),
     $parentToolUseId: text(event.parentToolUseId),
     $agentId: text(event.agentId),

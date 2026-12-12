@@ -1,3 +1,4 @@
+import type { ReviewTarget } from "./revision";
 import { verificationHandoff, formatHandoff, type Handoff } from "./handoff";
 import { countBlockedAttempts, currentGeneralSuccessFlags, currentLedgerClaimFlags, GENERAL_SUCCESS_CATEGORY, gateHighRiskCount, sessionVerification, verificationTexts, LEDGER_CLAIM_CATEGORIES, UNVERIFIED_CLAIM_CATEGORY } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
@@ -43,7 +44,7 @@ export function evaluateQualityGate(
   store: Store,
   sessionId: string,
   config: AgentOpsConfig = defaultConfig,
-  options: { gitChanges?: GitChange[] } = {}
+  options: { gitChanges?: GitChange[]; target?: ReviewTarget } = {}
 ): GateResult {
   // The whole decision reads one snapshot: a re-import committing mid-check can
   // never mix the old session's commands with the replacement's claims.
@@ -54,7 +55,7 @@ function evaluateQualityGateSnapshot(
   store: Store,
   sessionId: string,
   config: AgentOpsConfig,
-  options: { gitChanges?: GitChange[] }
+  options: { gitChanges?: GitChange[]; target?: ReviewTarget }
 ): GateResult {
   const session = getSession(store, sessionId);
   if (!session) throw new Error(`Session not found: ${sessionId}`);
@@ -68,7 +69,7 @@ function evaluateQualityGateSnapshot(
     status: failed.length > 0 ? "failed" : "passed",
     summary: failed.length > 0 ? `${failed.length} quality gate${failed.length === 1 ? "" : "s"} failed.` : "All quality gates passed.",
     checks,
-    handoff: verificationHandoff(store, session, { ...evidence, gitChanges: options.gitChanges ?? [] }, config, checks),
+    handoff: verificationHandoff(store, session, { ...evidence, gitChanges: options.gitChanges ?? [] }, config, checks, options.target),
     repo: {
       changedFiles: options.gitChanges?.length ?? 0
     }

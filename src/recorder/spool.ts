@@ -35,6 +35,7 @@ export type SpoolOptions = {
    * an absolute home path with [REDACTED:local-path].
    */
   repoRoots?: string[];
+  revision?: { gitHead: string; gitClean: boolean };
   gitCommit?: { sha: string; kind: string };
 };
 
@@ -142,6 +143,7 @@ export function buildSpoolRecord(original: Record<string, unknown>, options: Spo
     cwd: str(payload.cwd)
   };
 
+  if (options.revision) Object.assign(record, options.revision);
   if (options.gitCommit) record.gitCommit = options.gitCommit;
   const exitCode = typeof payload.error === "string" ? /^Exit code (\d+)/.exec(payload.error)?.[1] : undefined;
   if (exitCode !== undefined) record.exitCode = Number(exitCode);

@@ -51,6 +51,7 @@ export type RawEvent = {
   hash?: string;
   cwd?: string;
   gitHead?: string;
+  gitClean?: boolean;
   toolUseId?: string;
   parentToolUseId?: string;
   agentId?: string;

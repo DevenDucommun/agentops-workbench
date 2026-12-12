@@ -10,6 +10,7 @@ import { analyzeSession } from "./analyzer";
 import { defaultConfig, formatConfigValidationResult, loadConfig, validateConfigFile } from "./config";
 import { captureUsage, formatCaptureResult, parseCaptureArgs, runCapture } from "./capture";
 import { generateOpenInferenceJsonExport, generateRepoJsonExport, generateSessionJsonExport } from "./export";
+import { reviewTarget } from "./revision";
 import { evaluateQualityGate, formatGateGithub, formatGateJson, formatGateText } from "./gate";
 import { getGitChanges, getGitChangesOrEmpty } from "./git";
 import { formatAdapterList, generateSessionInspection, generateSessionList, noSessionsMessage } from "./inspect";
@@ -483,7 +484,7 @@ function runCheck(args: string[]): CliResult {
   const gitChanges = gitChangesFor(args);
   // Keep the verdict and its citations on the same session version during re-import.
   const { result, output } = store.db.transaction(() => {
-    const result = evaluateQualityGate(store, sessionId, config, { gitChanges });
+    const result = evaluateQualityGate(store, sessionId, config, { gitChanges, target: reviewTarget() });
     const output = format === "github"
       ? formatGateGithub(result, githubGateEvidence(store, sessionId, config))
       : format === "json" ? formatGateJson(result) : formatGateText(result);
@@ -542,7 +543,7 @@ function runSave(args: string[]): CliResult {
     kind === "report"
       ? generateMarkdownReport(store, sessionId, config)
       : kind === "pr"
-        ? generateGithubRepoComment(store, sessionId, gitChangesFor(args), config)
+        ? generateGithubRepoComment(store, sessionId, gitChangesFor(args), config, reviewTarget())
         : variant === "openinference"
           ? generateOpenInferenceJsonExport(store, sessionId, config)
           : variant === "repo"
@@ -564,10 +565,10 @@ function runSaveBundle(args: string[]): CliResult {
     return { stderr: noSessionsMessage(), exitCode: 1 };
   }
   const gitChanges = gitChangesFor(args);
-  const gate = evaluateQualityGate(store, sessionId, config, { gitChanges });
+  const gate = evaluateQualityGate(store, sessionId, config, { gitChanges, target: reviewTarget() });
   const outputs = [
     ["agentops-report.md", "report", generateMarkdownReport(store, sessionId, config)],
-    ["agentops-pr-comment.md", "PR comment", generateGithubRepoComment(store, sessionId, gitChanges, config)],
+    ["agentops-pr-comment.md", "PR comment", generateGithubRepoComment(store, sessionId, gitChanges, config, reviewTarget())],
     ["agentops-gate.json", "quality gate", formatGateJson(gate)],
     ["agentops-session.json", "JSON export", generateSessionJsonExport(store, sessionId, config)]
   ] as const;
