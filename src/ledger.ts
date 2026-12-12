@@ -776,7 +776,7 @@ function isObserved(command: CommandRecord): boolean {
 }
 
 /** Whether a run is about this kind at all: the counting rule for failures. */
-function mentionsKind(rule: EvidenceClaimRule, command: string, config: AgentOpsConfig | undefined): boolean {
+export function mentionsKind(rule: EvidenceClaimRule, command: string, config: AgentOpsConfig | undefined): boolean {
   return mentionsRuleCommand(rule, command) || looselyMentionsKind(rule, command) || extendsSupportCommand(rule, command, config);
 }
 
