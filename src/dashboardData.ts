@@ -2,7 +2,7 @@ import { verificationHandoff, type Handoff } from "./handoff";
 import { claimsFinalSuccess, evaluateEvidenceClaims, gateHighRiskCount, finalClaimTexts, generalSuccessVerification } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
 import { evaluateSessionChecks, readGateEvidence, type GateCheck } from "./gate";
-import { type ClaimsLedger, commandOutcome, hasRecordedOutcome, evidenceClaimRules, type LedgerClaim } from "./ledger";
+import { type ClaimsLedger, isSupportCommand, recordedSupportCommand, commandOutcome, hasRecordedOutcome, evidenceClaimRules, type LedgerClaim } from "./ledger";
 import {
   getEvents,
   getSession,
@@ -309,7 +309,7 @@ function readDashboardSession(store: Store, sessionId: string, config: AgentOpsC
   const { commands, risks, files, verification, ledger } = evidence;
   const events = getEvents(store, sessionId);
   const policyChecks = evaluateSessionChecks(store, session, evidence, config);
-  const decision = buildDashboardDecision(events, commands, risks, verification, ledger, config, policyChecks);
+  const decision = buildDashboardDecision(events, commands, risks, verification, ledger, config, policyChecks, session.source_adapter);
   return {
     handoff: verificationHandoff(store, session, { commands, files, gitChanges: [] }, config, policyChecks),
     session: toDashboardSessionRecord(session),
@@ -459,11 +459,11 @@ function buildDashboardDecision(
   verification: CommandRecord[],
   ledger: ClaimsLedger,
   config: AgentOpsConfig,
-  policyChecks: GateCheck[]
+  policyChecks: GateCheck[], sourceAdapter: string | null
 ): DashboardDecision {
   const finalEvent = [...events].reverse().find((event) => event.type === "final_response");
   const finalTexts = finalEvent ? finalClaimTexts(finalEvent) : [];
-  const evidence = buildEvidenceRows(finalTexts, commands.filter(dashboardEvidenceCandidate), risks, verification, ledger, events, config);
+  const evidence = buildEvidenceRows(finalTexts, commands.filter(dashboardEvidenceCandidate), risks, verification, ledger, events, config, sourceAdapter);
   // The same counts the quality gate uses, so the dashboard and `agentops check` agree.
   const highRiskCount = gateHighRiskCount(commands, risks, config);
   const mediumRiskCount = risks.filter((risk) => risk.severity === "medium").length;
@@ -554,7 +554,7 @@ function buildEvidenceRows(
   verification: CommandRecord[],
   ledger: ClaimsLedger,
   events: StoredEvent[],
-  config: AgentOpsConfig
+  config: AgentOpsConfig, sourceAdapter: string | null
 ): DashboardEvidenceRow[] {
   const newestFirst = [...commands].reverse();
   const commandStrings = newestFirst.map((command) => command.command);
@@ -583,7 +583,8 @@ function buildEvidenceRows(
       });
     }
     if (claim.id === "test" && ledger.claims.some(item => item.id === "test" && item.label !== "test")) {
-      return toEvidenceRow({ id: claim.id, label: "Full test suite", claimed: false, evidenceFound: false, command: null, risk: null });
+      const suite = [...verification].reverse().find(run => isSupportCommand({ id: "test" }, recordedSupportCommand(run.command, sourceAdapter), config));
+      return toEvidenceRow({ id: claim.id, label: "Full test suite", claimed: false, evidenceFound: !!suite, command: suite ?? null, risk: null });
     }
     const risk = risks.find((item) => item.category === claim.category) ?? null;
     return toEvidenceRow({
@@ -605,7 +606,7 @@ function buildEvidenceRows(
   // A final success claim cannot present stronger evidence than one of its
   // specific ledger claims. Keep the same outcome and citation on both rows.
   if (finalSuccessClaimed && ledger.claims.length) {
-    const claimed = rows.filter(row => ledger.claims.some(claim => claim.id === row.id));
+    const claimed = rows.filter(row => row.claimed && ledger.claims.some(claim => claim.id === row.id));
     for (const status of ["contradicted", "stale", "missing-evidence", "inferred-evidence", "verified"]) {
       const source = claimed.find(row => row.status === status);
       if (source) return [...rows, { ...source, id: "final-success", label: "Final success" }];
