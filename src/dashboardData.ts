@@ -564,7 +564,7 @@ function buildEvidenceRows(
     // the report: a run after the final response does not back it. The one
     // exception is inferred (forensic) evidence, which the ledger does not count:
     // an unsupported claim with an inferred matching command keeps that row.
-    const entry = ledger.claims.find((item) => item.id === claim.id);
+    const entry = ledger.claims.find((item) => item.id === claim.id && item.label === item.id);
     if (entry) {
       const pattern = evidenceClaimRules.find((rule) => rule.id === claim.id)?.commandPattern;
       const inferred = entry.verdict === "unsupported" && pattern ? (commands.find((command) => command.status === "inferred" && command.eventId !== null && ledger.finalEventRowId !== null && command.eventId < ledger.finalEventRowId && pattern.test(command.command)) ?? null) : null;
@@ -582,6 +582,9 @@ function buildEvidenceRows(
         risk: risks.find((item) => item.category === claim.category) ?? null
       });
     }
+    if (claim.id === "test" && ledger.claims.some(item => item.id === "test" && item.label !== "test")) {
+      return toEvidenceRow({ id: claim.id, label: "Full test suite", claimed: false, evidenceFound: false, command: null, risk: null });
+    }
     const risk = risks.find((item) => item.category === claim.category) ?? null;
     return toEvidenceRow({
       id: claim.id,
@@ -592,6 +595,11 @@ function buildEvidenceRows(
       risk
     });
   });
+  for (const claim of ledger.claims.filter(entry => entry.label !== entry.id)) {
+    const row = ledgerRow(claim, claim.label, risks);
+    row.eventStep = events.find(event => event.id === claim.cited?.eventRowId)?.idx ?? null;
+    rows.push(row);
+  }
   const successRisk = risks.find((risk) => risk.category === "unsupported-success-claim") ?? null;
   const finalSuccessClaimed = ledger.claims.length > 0 || claimsFinalSuccess(finalTexts) || successRisk !== null;
   // A final success claim cannot present stronger evidence than one of its
