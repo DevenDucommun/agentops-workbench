@@ -58,3 +58,17 @@ test("a scoped pass preserves the dashboard warning for a failed full suite in e
     expect(decision.evidence).toContainEqual(expect.objectContaining({ label: "tests in test/math.test.ts", status: "verified" }));
   }
 });
+
+test("a scoped claim cannot hide unrelated failed checks or promote final success", () => {
+  for (const command of ["bun test test/other.test.ts", "bun test test/", "bun test --coverage", "npm test"]) {
+    const failed = { ...pass, command, exitCode: 1, status: "failed" };
+    for (const events of [[pass, failed], [failed, pass], [failed, pass, { ...pass, command: "bun test test/third.test.ts" }]]) {
+      const { decision } = audit(events, scoped);
+      expect(decision.mergeReadiness.status).toBe("needs-review");
+      expect(decision.evidence).toContainEqual(expect.objectContaining({ command, status: "failed" }));
+      expect(decision.evidence).toContainEqual(expect.objectContaining({ id: "final-success", status: "failed" }));
+    }
+  }
+  const again = { ...pass, command: "bun test test/other.test.ts" };
+  expect(audit([pass, { ...again, exitCode: 2 }, again], scoped).decision.mergeReadiness.status).toBe("ready");
+});

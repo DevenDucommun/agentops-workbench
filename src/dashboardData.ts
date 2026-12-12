@@ -2,7 +2,7 @@ import { verificationHandoff, type Handoff } from "./handoff";
 import { claimsFinalSuccess, evaluateEvidenceClaims, gateHighRiskCount, finalClaimTexts, generalSuccessVerification } from "./analyzer";
 import type { AgentOpsConfig } from "./config";
 import { evaluateSessionChecks, readGateEvidence, type GateCheck } from "./gate";
-import { type ClaimsLedger, isSupportCommand, recordedSupportCommand, commandOutcome, hasRecordedOutcome, evidenceClaimRules, type LedgerClaim } from "./ledger";
+import { type ClaimsLedger, mentionsKind, isSupportCommand, recordedSupportCommand, commandOutcome, hasRecordedOutcome, evidenceClaimRules, type LedgerClaim } from "./ledger";
 import {
   getEvents,
   getSession,
@@ -601,13 +601,28 @@ function buildEvidenceRows(
     row.eventStep = events.find(event => event.id === claim.cited?.eventRowId)?.idx ?? null;
     rows.push(row);
   }
+  // Keep the latest outcome of every other test invocation visible. A narrow
+  // claim can add evidence for its file without erasing an unrelated failure.
+  if (ledger.claims.some(entry => entry.id === "test" && entry.label !== "test")) {
+    const testRule = evidenceClaimRules.find(rule => rule.id === "test")!;
+    const seen = new Set<string>();
+    for (const run of newestFirst) {
+      const command = recordedSupportCommand(run.command, sourceAdapter);
+      if (seen.has(command) || !mentionsKind(testRule, command, config)) continue;
+      seen.add(command);
+      if (commandOutcome(run) !== "failed" || rows.some(row => row.command === run.command && row.commandStatus === run.status && row.commandExitCode === run.exitCode)) continue;
+      const row = toEvidenceRow({ id: "test", label: "Other recorded test", claimed: false, evidenceFound: true, command: run, risk: null });
+      row.eventStep = events.find(event => event.id === run.eventId)?.idx ?? null;
+      rows.push(row);
+    }
+  }
   const successRisk = risks.find((risk) => risk.category === "unsupported-success-claim") ?? null;
   const finalSuccessClaimed = ledger.claims.length > 0 || claimsFinalSuccess(finalTexts) || successRisk !== null;
   // A final success claim cannot present stronger evidence than one of its
   // specific ledger claims. Keep the same outcome and citation on both rows.
   if (finalSuccessClaimed && ledger.claims.length) {
-    const claimed = rows.filter(row => row.claimed && ledger.claims.some(claim => claim.id === row.id));
-    for (const status of ["contradicted", "stale", "missing-evidence", "inferred-evidence", "verified"]) {
+    const claimed = rows.filter(row => row.status === "failed" || (row.claimed && ledger.claims.some(claim => claim.id === row.id)));
+    for (const status of ["contradicted", "failed", "stale", "missing-evidence", "inferred-evidence", "verified"]) {
       const source = claimed.find(row => row.status === status);
       if (source) return [...rows, { ...source, id: "final-success", label: "Final success" }];
     }
