@@ -65,8 +65,18 @@ Open questions for the pilot decision, not yet committed:
 
 - Hook latency met the 50 ms p95 budget with v3.4.6 (42.6 and 47.2 ms), but
   earlier runs of v3.4.4 and v3.4.5 measured 56–62 ms. Repeatability is unsettled.
+
+Settled since:
+
 - A focused run such as `bun test <file>` does not support a claim under the
-  default exact-command policy, so a correct scoped claim is blocked.
+  default exact-command policy. A claim stated in the
+  [single-file form](QUALITY_GATES.md#single-file-test-claims) is now checked
+  against that exact invocation (#219). A broader claim such as "All tests
+  passed." stays unverified, and the gate says it rests on an observed run
+  that cannot support it, not on inferred evidence. A repository can still
+  add the narrower form to `evidence.supportCommands`.
+- The installer warns when an older `agentops` earlier on PATH shadows the new
+  binary (#211, fixed in #213).
 
 The sections below on policy packs, evidence-backed review and OTLP move after
 v3.7.0. OTLP export folds into the v3.7.0 telemetry milestone. The original
