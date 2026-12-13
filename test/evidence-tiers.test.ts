@@ -227,6 +227,31 @@ describe("evidence tiers (rule 1) and the unverified verdict (rule 2)", () => {
     expect(result.gate.status).toBe("failed");
   });
 
+  test("the unverified-claims check says whether a claim rests on an observed run or on inferred evidence", () => {
+    // #157 pilot: an observed, passing focused run outside the configured list was summarized as inferred evidence.
+    const focused = run([session("focused"), shell("bun test test/math.test.ts", "completed", 0), final("The math tests pass.")], "focused.jsonl");
+    expect(focused.claim).toMatchObject({ verdict: "unverified", cited: { command: "bun test test/math.test.ts", tier: "observed" } });
+    const check = focused.gate.checks.find((c) => c.id === "unverified-claims");
+    expect(check).toMatchObject({ label: "Unverified claims", status: "failed", observed: 1 });
+    expect(check?.message).toBe("1 unverified claim: test (latest matching run observed, but cannot support it).");
+    expect(check?.message).not.toContain("inferred");
+
+    const pasted = audit(transcript, mkdtempSync(join(tmpdir(), "agentops-tiers-")), defaultConfig);
+    expect(pasted.gate.checks.find((c) => c.id === "unverified-claims")?.message).toBe("1 unverified claim: test (latest matching run inferred).");
+  });
+
+  test("with mixed matching runs, the unverified-claims message describes the latest one and never says only", () => {
+    // Review 6198877260: an observed focused pass and a retry with no recorded outcome, in both orders.
+    const focusedPass = shell("bun test test/math.test.ts", "completed", 0);
+    const noOutcome = shell("bun test");
+    const message = (lines: Lines, name: string) => run(lines, name).gate.checks.find((c) => c.id === "unverified-claims");
+    const retryLast = message([session("retry-last"), focusedPass, noOutcome, final("The math tests pass.")], "retry-last.jsonl");
+    expect(retryLast).toMatchObject({ status: "failed", message: "1 unverified claim: test (latest matching run inferred)." });
+    const passLast = message([session("pass-last"), noOutcome, focusedPass, final("The math tests pass.")], "pass-last.jsonl");
+    expect(passLast).toMatchObject({ status: "failed", message: "1 unverified claim: test (latest matching run observed, but cannot support it)." });
+    for (const check of [retryLast, passLast]) expect(check?.message).not.toContain("only");
+  });
+
   test("gates.allowUnverifiedClaims passes the gate but still reports the claim as unverified", () => {
     const config = { ...defaultConfig, gates: { ...defaultConfig.gates, allowUnverifiedClaims: true, requireVerification: false } };
     const inferred = { schemaVersion: V, type: "tool_call", toolName: "Bash", input: { cmd: "bun test" }, status: "inferred", provenance: "inferred", exitCode: 0 };
